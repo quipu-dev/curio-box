@@ -1,15 +1,17 @@
 {
   "presets": {
     "full": {
+      "description": "前端应用源码（排除测试套件）",
       "format": "xml",
-      "extension": ["js", "ts", "tsx", "json", "css", "html"],
       "paths": ["."],
+      "read": ["*.js", "*.ts", "*.tsx", "*.json", "*.css", "*.html"],
       "ignore": ["*.test.ts", "*.test.tsx"]
     },
     "fullt": {
+      "description": "全量源码（包含单元与集成测试）",
       "format": "xml",
-      "extension": ["js", "ts", "tsx", "json", "css", "html"],
-      "paths": ["."]
+      "paths": ["."],
+      "read": ["*.js", "*.ts", "*.tsx", "*.json", "*.css", "*.html"]
     }
   }
 }

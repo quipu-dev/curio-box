@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>透明背景</title>
+<style>
+  /* 刻意不给 html/body 任何背景：真实浏览器标签页会以白色绘制，沙箱若透明就会露出黑底 */
+  body { margin: 24px; font-family: sans-serif; color: #263238; }
+  h1 { font-size: 28px; margin: 0 0 12px; }
+  p { font-size: 15px; line-height: 1.6; max-width: 520px; }
+  .swatch { display: inline-block; width: 64px; height: 64px; background: #ef6c00; margin-right: 8px; }
+</style>
+</head>
+<body>
+  <h1>默认白底验证</h1>
+  <p>这个页面没有声明任何背景色。它在浏览器标签页里应当显示为白色；截图也必须同样是白色，
+     而不是透明（透明会在深色画廊里表现为黑底）。</p>
+  <div>
+    <span class="swatch"></span><span class="swatch" style="background:#3949ab"></span>
+  </div>
+</body>
+</html>

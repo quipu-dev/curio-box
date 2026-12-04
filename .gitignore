@@ -261,3 +261,7 @@ __marimo__/
 playwright-report/
 test-results/
 blob-report/
+
+# capture-lab 生成的对比报告
+prototypes/capture-lab/report/
+prototypes/capture-lab/dist/

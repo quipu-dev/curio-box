@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>排版与资源内联</title>
+<link rel="stylesheet" href="__BASE__/assets/site.css">
+<style>
+  html, body { margin: 0; background: #ffffff; }
+  body { font-family: sans-serif; padding: 16px; }
+  .row { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 14px; }
+  .plain { font-size: 34px; line-height: 1.2; color: #37474f; }
+  img { width: 120px; height: 80px; display: block; }
+</style>
+</head>
+<body>
+  <div class="lab-serif">Webfont 0123</div>
+  <div class="plain">Fallback 0123</div>
+
+  <div class="row">
+    <img src="__BASE__/assets/stripes.png" alt="stripes">
+    <div class="lab-banner"></div>
+  </div>
+
+  <div class="row">
+    <div class="lab-card">外链样式表卡片</div>
+    <svg width="180" height="80" viewBox="0 0 180 80">
+      <rect width="180" height="80" fill="#2e7d32"></rect>
+      <text x="12" y="48" font-size="20" fill="#ffffff">INLINE SVG</text>
+    </svg>
+  </div>
+</body>
+</html>

@@ -82,7 +82,14 @@ export const SandboxViewport: React.FC<SandboxViewportProps> = ({
           if (!isSubscribed) return;
 
           if (report.skipped.length > 0) {
-            console.warn('[curio] 部分外链资源未能内联，截图可能缺失这些内容:', report.skipped);
+            const byReason = report.skipped.reduce<Record<string, number>>((acc, item) => {
+              acc[item.reason] = (acc[item.reason] ?? 0) + 1;
+              return acc;
+            }, {});
+            console.warn(
+              `[curio] ${report.skipped.length} 个外链资源未能内联（截图可能缺失这些内容）`,
+              { 原因统计: byReason, 示例: report.skipped.slice(0, 5).map((item) => item.url) },
+            );
           }
 
           let finalHtml = resolvedHtml;

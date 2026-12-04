@@ -217,7 +217,17 @@ export const CAPTURE_HARNESS_SCRIPT = `
       '</foreignObject></svg>';
   }
 
+  // 字体未就绪就快照，会静默退化成回退字体：整页文字形状都不对
+  function waitForFonts() {
+    if (!document.fonts || !document.fonts.ready) return Promise.resolve();
+    return Promise.race([
+      document.fonts.ready.catch(function() {}),
+      new Promise(function(resolve) { setTimeout(resolve, 3000); }),
+    ]);
+  }
+
   async function rasterize() {
+    await waitForFonts();
     var width = window.innerWidth || 800;
     var height = window.innerHeight || 600;
     var baseColor = resolveBaseColor();

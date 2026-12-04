@@ -60,6 +60,17 @@ export interface CompileOptions {
 
 export const DEFAULT_MAX_INLINE_BYTES = 8 * 1024 * 1024;
 
+/** 资源内联的并发度：兼顾速度与 CDN 友好 */
+const INLINE_CONCURRENCY = 6;
+
+/**
+ * 已编译文档的小容量缓存：舞台与暗房之间来回切换、或反复打开同一件工件时，
+ * 直接复用上次的自包含化结果，避免重复抓取与 Base64 编码。
+ * 键就是源 HTML 本身——源码一变，缓存自然失效。
+ */
+const COMPILED_CACHE_LIMIT = 4;
+const compiledCache = new Map<string, { html: string; report: InlineReport; maxBytes: number }>();
+
 const SCRIPT_MASK_PREFIX = '\u0000curio-script-';
 const SCRIPT_MASK_SUFFIX = '\u0000';
 
@@ -157,6 +168,87 @@ function classifyUrlKind(url: string): InlineAssetKind {
   return 'image';
 }
 
+const FONT_FACE_BLOCK = /@font-face\s*\{[^{}]*\}/gi;
+const SRC_DECLARATION = /(src\s*:\s*)([^;}]+)/i;
+
+/** 字体格式优先级：浏览器只会下载其中一种，woff2 最优 */
+const FORMAT_PRIORITY: ReadonlyArray<readonly [RegExp, number]> = [
+  [/format\(\s*['"]?woff2/i, 5],
+  [/format\(\s*['"]?woff(?!2)/i, 4],
+  [/format\(\s*['"]?(truetype|ttf|opentype|otf)/i, 3],
+  [/format\(\s*['"]?embedded-opentype/i, 2],
+  [/format\(\s*['"]?svg/i, 1],
+];
+
+/** 按顶层逗号切分 src 列表（url(data:...) 内部也可能有逗号） */
+function splitFontSources(value: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let quote = '';
+  let start = 0;
+
+  for (let i = 0; i < value.length; i++) {
+    const char = value[i];
+    if (quote) {
+      if (char === quote && value[i - 1] !== '\\') quote = '';
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      continue;
+    }
+    if (char === '(') depth++;
+    else if (char === ')') depth--;
+    else if (char === ',' && depth === 0) {
+      parts.push(value.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  parts.push(value.slice(start).trim());
+  return parts.filter(Boolean);
+}
+
+/**
+ * 剪枝 @font-face 的 src 列表：同一字体面通常同时提供 woff2 / woff / ttf 三种格式，
+ * 浏览器只会下载它能用的第一种。保留最优格式后，内联资源数和体积都会成倍下降。
+ *
+ * 已内联成 data: URI 的块保持原样（说明它已经处理过）。
+ */
+export function pruneFontFaceSources(css: string): string {
+  if (!css.includes('@font-face')) return css;
+
+  return css.replace(FONT_FACE_BLOCK, (block) =>
+    block.replace(SRC_DECLARATION, (declaration: string, prefix: string, value: string) => {
+      const sources = splitFontSources(value);
+      if (sources.length <= 1) return declaration;
+      if (sources.some((source) => /url\(\s*["']?data:/i.test(source))) return declaration;
+
+      let bestIndex = -1;
+      let bestScore = -1;
+      for (let index = 0; index < sources.length; index++) {
+        const source = sources[index];
+        if (!/url\(/i.test(source)) continue;
+        let score = 0;
+        for (const [pattern, weight] of FORMAT_PRIORITY) {
+          if (pattern.test(source)) {
+            score = weight;
+            break;
+          }
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestIndex = index;
+        }
+      }
+      if (bestIndex < 0) return declaration;
+
+      // 保留 local(...) 回退项，它们不产生网络请求
+      const kept = sources.filter((source, index) => index === bestIndex || !/url\(/i.test(source));
+      return `${prefix}${kept.join(', ')}`;
+    }),
+  );
+}
+
 interface PassResolver {
   /** 资源 → data URI；返回 null 表示保留原样 */
   asset: (url: string, kind: InlineAssetKind) => Promise<string | null>;
@@ -165,7 +257,11 @@ interface PassResolver {
 }
 
 /** 把 CSS 里的 url(...) 交给 resolver 解析；只在确实有替换时返回新文本 */
-async function inlineCss(css: string, base: string | null, resolver: PassResolver): Promise<string> {
+async function inlineCss(
+  css: string,
+  base: string | null,
+  resolver: PassResolver,
+): Promise<string> {
   const refs = extractCssUrls(css);
   if (refs.length === 0) return css;
 
@@ -223,7 +319,9 @@ async function runPasses(rawHtml: string, resolver: PassResolver): Promise<strin
     const attrs = match[1] ?? '';
     const css = match[2] ?? '';
     const base = getAttribute(attrs, 'data-curio-base');
-    const next = await inlineCss(css, base, resolver);
+    // 先剪枝字体格式，再内联：60 个 KaTeX 字体文件会因此降到 20 个
+    const pruned = pruneFontFaceSources(css);
+    const next = await inlineCss(pruned, base, resolver);
     if (next === css) return null;
     return `<style${attrs}>${next}</style>`;
   });
@@ -287,12 +385,31 @@ async function fetchCssText(
 }
 
 export const DocumentInliner = {
+  /** 清空已编译文档缓存（测试用，也可在需要强制重编译时调用） */
+  clearCache() {
+    compiledCache.clear();
+  },
+
   async compile(
     rawHtml: string,
     options: CompileOptions = {},
   ): Promise<{ html: string; report: InlineReport }> {
     const maxBytes = options.maxBytes ?? DEFAULT_MAX_INLINE_BYTES;
     const loadAsset = options.loadAsset ?? ((url: string) => AssetCacheEngine.fetchAsset(url));
+
+    const cached = compiledCache.get(rawHtml);
+    if (cached && cached.maxBytes === maxBytes) {
+      // 命中缓存也要通知一次「已就绪」，避免调用方的加载文案停在上一步
+      options.onProgress?.({
+        ...cached.report,
+        phase: 'done',
+        skipped: [...cached.report.skipped],
+      });
+      return {
+        html: cached.html,
+        report: { ...cached.report, skipped: [...cached.report.skipped] },
+      };
+    }
 
     const report: InlineReport = {
       phase: 'discover',
@@ -363,7 +480,12 @@ export const DocumentInliner = {
     report.processed = 0;
     notify();
 
-    for (const [url, kind] of discovered) {
+    // 真实页面动辄几十个字体/图片，串行抓取会把等待时间叠加成线性增长；
+    // 这里用固定并发度跑，同时保证 processed 单调递增。
+    const queue = [...discovered];
+    let cursor = 0;
+
+    const inlineOne = async (url: string, kind: InlineAssetKind) => {
       if (kind === 'stylesheet') {
         const css = cssText.get(url) ?? null;
         if (!css) {
@@ -374,27 +496,39 @@ export const DocumentInliner = {
           inlinedCss.set(url, css);
           report.inlined++;
         }
-      } else {
-        let blob: Blob | null = null;
-        try {
-          blob = await loadAsset(url);
-        } catch {
-          blob = null;
-        }
-
-        if (!blob) {
-          skip(url, kind, 'fetch-failed');
-        } else if (!charge(blob.size)) {
-          skip(url, kind, 'budget-exceeded');
-        } else {
-          dataUris.set(url, await blobToDataUri(blob, guessMimeFromUrl(url)));
-          report.inlined++;
-        }
+        return;
       }
 
-      report.processed++;
-      notify();
-    }
+      let blob: Blob | null = null;
+      try {
+        blob = await loadAsset(url);
+      } catch {
+        blob = null;
+      }
+
+      if (!blob) {
+        skip(url, kind, 'fetch-failed');
+      } else if (!charge(blob.size)) {
+        skip(url, kind, 'budget-exceeded');
+      } else {
+        dataUris.set(url, await blobToDataUri(blob, guessMimeFromUrl(url)));
+        report.inlined++;
+      }
+    };
+
+    const worker = async () => {
+      while (cursor < queue.length) {
+        const index = cursor;
+        cursor++;
+        const [url, kind] = queue[index];
+        await inlineOne(url, kind);
+        report.processed++;
+        notify();
+      }
+    };
+
+    const concurrency = Math.min(INLINE_CONCURRENCY, queue.length);
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
     // ── 阶段三：改写。样式表与图片均已就绪，不再触网 ──
     const html = await runPasses(rawHtml, {
@@ -404,6 +538,17 @@ export const DocumentInliner = {
 
     report.phase = 'done';
     notify();
+
+    if (compiledCache.size >= COMPILED_CACHE_LIMIT) {
+      const oldest = compiledCache.keys().next();
+      if (!oldest.done) compiledCache.delete(oldest.value);
+    }
+    compiledCache.set(rawHtml, {
+      html,
+      report: { ...report, skipped: [...report.skipped] },
+      maxBytes,
+    });
+
     return { html, report };
   },
 };

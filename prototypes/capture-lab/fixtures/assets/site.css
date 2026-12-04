@@ -1,0 +1,36 @@
+/**
+ * 外链样式表：验证「加载期自包含化」是否正确处理
+ * 1. 相对路径解析（字体与图片相对本文件所在目录）
+ * 2. @font-face 字体内联
+ * 3. background-image 内联
+ */
+@font-face {
+  font-family: "LabSerif";
+  src: url("./testfont.woff") format("woff");
+  font-weight: 700;
+  font-style: normal;
+}
+
+.lab-serif {
+  font-family: "LabSerif", serif;
+  font-weight: 700;
+  font-size: 34px;
+  line-height: 1.2;
+  color: #102027;
+}
+
+.lab-banner {
+  width: 360px;
+  height: 96px;
+  background-image: url("./stripes.png");
+  background-size: cover;
+  border: 2px solid #0d47a1;
+}
+
+.lab-card {
+  width: 200px;
+  padding: 10px 12px;
+  border: 1px solid #b0bec5;
+  border-radius: 8px;
+  background: #eceff1;
+}

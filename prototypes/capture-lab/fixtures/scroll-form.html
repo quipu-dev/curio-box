@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>滚动与表单状态</title>
+<style>
+  /* 隐藏滚动条：截图的语义是内容，不是滚动条本身 */
+  ::-webkit-scrollbar { display: none; }
+  html, body { margin: 0; background: #ffffff; font-family: sans-serif; color: #1b1b1b; }
+  body { padding: 16px; }
+  h1 { font-size: 22px; margin: 0 0 12px; }
+  .box { height: 120px; overflow: auto; border: 2px solid #455a64; padding: 6px; }
+  .box div { height: 44px; border-bottom: 1px dashed #b0bec5; }
+  input, textarea { display: block; margin-top: 10px; font-size: 14px; padding: 6px; width: 320px; }
+  .checkbox-row { margin-top: 10px; font-size: 14px; }
+</style>
+</head>
+<body>
+  <h1>滚动与表单状态</h1>
+  <div class="box" id="box">
+    <div>第一行</div>
+    <div>第二行</div>
+    <div>第三行</div>
+    <div>第四行</div>
+    <div>第五行</div>
+  </div>
+  <input id="name" value="属性里的默认值">
+  <textarea id="memo" rows="3">属性里的默认备忘</textarea>
+  <label class="checkbox-row"><input type="checkbox" id="flag"> 属性未勾选</label>
+  <script>
+    document.getElementById('name').value = '运行时输入的值';
+    document.getElementById('memo').value = '运行时编辑的多行备忘';
+    document.getElementById('flag').checked = true;
+    document.getElementById('box').scrollTop = 44;
+  </script>
+</body>
+</html>

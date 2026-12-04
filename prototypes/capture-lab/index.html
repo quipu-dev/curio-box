@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>capture-lab</title>
+<style>
+  html, body { margin: 0; background: #0b0b0b; }
+  #host iframe { display: block; border: 0; }
+</style>
+</head>
+<body>
+<div id="host"></div>
+<script type="module">
+  import { DocumentInliner } from '@/core/engine/document-inliner';
+  import { CAPTURE_HARNESS_SCRIPT } from '@/features/sandbox/capture-harness';
+
+  const WIDTH = 960;
+  const HEIGHT = 720;
+  const READY_TIMEOUT_MS = 10000;
+  const SETTLE_MS = 600;
+
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const result = reader.result;
+        if (typeof result !== 'string') {
+          reject(new Error('读取截图数据失败'));
+          return;
+        }
+        resolve({ b64: result.split(',')[1], mime: blob.type });
+      };
+      reader.onerror = () => reject(reader.error ?? new Error('读取截图数据失败'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function waitReady(iframe) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('沙箱就绪超时')), READY_TIMEOUT_MS);
+      const onMessage = (event) => {
+        if (event.data?.type !== 'CURIO_STAGE_READY') return;
+        clearTimeout(timer);
+        window.removeEventListener('message', onMessage);
+        resolve();
+      };
+      window.addEventListener('message', onMessage);
+    });
+  }
+
+  function requestCapture(iframe) {
+    return new Promise((resolve, reject) => {
+      const requestId = `lab_${Math.random().toString(36).slice(2, 9)}`;
+      const timer = setTimeout(() => {
+        window.removeEventListener('message', onMessage);
+        reject(new Error('截图超时'));
+      }, 20000);
+      const onMessage = (event) => {
+        if (event.data?.type !== 'CURIO_CAPTURE_RESPONSE') return;
+        if (event.data.requestId !== requestId) return;
+        clearTimeout(timer);
+        window.removeEventListener('message', onMessage);
+        if (event.data.error) reject(new Error(event.data.error));
+        else resolve(event.data.blob);
+      };
+      window.addEventListener('message', onMessage);
+      iframe.contentWindow.postMessage({ type: 'CURIO_CAPTURE_REQUEST', requestId }, '*');
+    });
+  }
+
+  window.__run = async function run(fixture) {
+    const rawResponse = await fetch(`/raw/${fixture}.html`);
+    if (!rawResponse.ok) throw new Error(`fixture 不存在: ${fixture}`);
+    const raw = (await rawResponse.text()).replaceAll('__BASE__', `${location.origin}/raw`);
+
+    const { html, report } = await DocumentInliner.compile(raw);
+    const finalHtml = html.includes('<head>')
+      ? html.replace('<head>', `<head>${CAPTURE_HARNESS_SCRIPT}`)
+      : CAPTURE_HARNESS_SCRIPT + html;
+
+    const host = document.getElementById('host');
+    host.innerHTML = '';
+    const iframe = document.createElement('iframe');
+    iframe.setAttribute('sandbox', 'allow-scripts');
+    iframe.width = String(WIDTH);
+    iframe.height = String(HEIGHT);
+    // 与 SandboxViewport 保持一致：沙箱视口以「一个浏览器标签页」的白色为基准
+    iframe.style.width = `${WIDTH}px`;
+    iframe.style.height = `${HEIGHT}px`;
+    iframe.style.background = '#ffffff';
+
+    const ready = waitReady(iframe);
+    const url = URL.createObjectURL(new Blob([finalHtml], { type: 'text/html;charset=utf-8' }));
+    iframe.src = url;
+    host.appendChild(iframe);
+
+    await ready;
+    await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+
+    const blob = await requestCapture(iframe);
+    URL.revokeObjectURL(url);
+    const { b64, mime } = await blobToBase64(blob);
+
+    return {
+      b64,
+      mime,
+      report,
+      compiledBytes: finalHtml.length,
+      externalLeft: /(?:src|href)="https?:/i.test(html),
+    };
+  };
+
+  window.__ready = true;
+</script>
+</body>
+</html>

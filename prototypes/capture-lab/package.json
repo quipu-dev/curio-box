@@ -1,0 +1,10 @@
+{
+  "name": "@curio/capture-lab",
+  "private": true,
+  "version": "0.1.0",
+  "description": "截图保真回归实验室：真实 DocumentInliner + capture-harness 端到端像素对比",
+  "type": "module",
+  "scripts": {
+    "test": "node run.mjs"
+  }
+}

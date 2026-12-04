@@ -151,10 +151,20 @@ export const DarkroomApplier = {
         throw new Error(`【指令 #${index + 1} patch_file 失败】未提供需要替换的 old_doc 片段。`);
       }
 
-      if (!normalizedSource.includes(normalizedOld)) {
+      const firstMatch = normalizedSource.indexOf(normalizedOld);
+      if (firstMatch === -1) {
         const snippet = normalizedOld.slice(0, 48).replace(/\n/g, '↵');
         throw new Error(
           `【指令 #${index + 1} 补丁冲突】源码中未匹配到 old_doc：“${snippet}${normalizedOld.length > 48 ? '...' : ''}”。请核对代码行是否已被修改。`,
+        );
+      }
+
+      // 多处命中时 String.replace 只会改第一处，剩余位置静默不变；
+      // 对差量补丁来说这是不可见的部分应用，必须阻断并要求更精确的上下文。
+      if (normalizedSource.indexOf(normalizedOld, firstMatch + 1) !== -1) {
+        const snippet = normalizedOld.slice(0, 48).replace(/\n/g, '↵');
+        throw new Error(
+          `【指令 #${index + 1} 补丁冲突】old_doc 在源码中匹配到多处：“${snippet}${normalizedOld.length > 48 ? '...' : ''}”。请提供包含更多上下文的唯一片段。`,
         );
       }
 

@@ -92,3 +92,51 @@ describe('MetaSealEngine', () => {
     expect(extracted?.description).toBe('旧版描述字段');
   });
 });
+
+describe('MetaSealEngine 边界与格式健壮性', () => {
+  const sampleHtml = `<!DOCTYPE html>
+<html>
+<head><title>Edge</title></head>
+<body><canvas></canvas></body>
+</html>`;
+
+  it('描述中包含 HTML 注释结束符 --> 时仍能完整往返，不截断符印', () => {
+    const description = '先验证 A --> B 的状态迁移，再记录 -- 双横线';
+    const stamped = MetaSealEngine.inject(sampleHtml, {
+      description,
+      tags: ['状态:验证中'],
+      currentRevision: 3,
+    });
+
+    const extracted = MetaSealEngine.extract(stamped);
+    expect(extracted?.description).toBe(description);
+    expect(extracted?.tags).toEqual(['状态:验证中']);
+    expect(extracted?.revision).toBe(3);
+    expect((stamped.match(/<!--@curio/g) || []).length).toBe(1);
+  });
+
+  it('超长描述不会因为前 4KB 扫描上限而丢失符印', () => {
+    const description = `长描述:${'甲'.repeat(5000)}`;
+    const stamped = MetaSealEngine.inject(sampleHtml, { description });
+
+    expect(MetaSealEngine.extract(stamped)?.description).toBe(description);
+  });
+
+  it('strip 会清除文件中残留的多个符印，inject 后只保留一个权威符印', () => {
+    const first = MetaSealEngine.inject(sampleHtml, { currentRevision: 1 });
+    const duplicated = `${first}${MetaSealEngine.buildSealBlock({ currentRevision: 2 })}${sampleHtml}`;
+
+    const stripped = MetaSealEngine.strip(duplicated);
+    expect(stripped).not.toContain('<!--@curio');
+    expect(stripped).toContain('<canvas></canvas>');
+
+    const reInjected = MetaSealEngine.inject(duplicated, { currentRevision: 3 });
+    expect((reInjected.match(/<!--@curio/g) || []).length).toBe(1);
+    expect(MetaSealEngine.extract(reInjected)?.revision).toBe(3);
+  });
+
+  it('空元数据对象也可解析为 {}，而不是误判为无符印', () => {
+    const stamped = MetaSealEngine.inject(sampleHtml, {});
+    expect(MetaSealEngine.extract(stamped)).toEqual({});
+  });
+});

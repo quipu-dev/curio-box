@@ -288,9 +288,9 @@ ${MetaSealEngine.strip(loadedSourceCode)}
     const nextTags = pendingSimulation.nextTags;
     const nextDesc = pendingSimulation.nextDescription;
 
-    const nextRev = hasCodeChange
-      ? artifact.meta.currentRevision + 1
-      : artifact.meta.currentRevision;
+    // 每次确认提交都推进一个 revision：即使只改标签/描述，也要留下可回溯的完整版本，
+    // 否则同 revision 的旧 history 记录会被覆盖，提交说明静默丢失。
+    const nextRev = artifact.meta.currentRevision + 1;
 
     const commitDescription =
       pendingSimulation.nextCommitMessage ||
@@ -576,11 +576,7 @@ ${MetaSealEngine.strip(loadedSourceCode)}
           originalCode={activeSourceCode}
           originalTags={artifact.meta.tags}
           originalDescription={artifact.meta.description}
-          targetRevision={
-            pendingSimulation.hasCodeChange
-              ? artifact.meta.currentRevision + 1
-              : artifact.meta.currentRevision
-          }
+          targetRevision={artifact.meta.currentRevision + 1}
           simulation={pendingSimulation}
           isCommitting={isCommitting}
           onConfirm={handleConfirmSimulation}

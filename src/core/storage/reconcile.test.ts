@@ -73,4 +73,45 @@ describe('ArtifactRepository 自愈与工作区对齐机制 (Reconcile)', () => 
     const artifacts = await repo.reconcileWorkspace();
     expect(artifacts.find((a) => a.meta.filename === 'ghost.html')).toBeUndefined();
   });
+
+  it('重复 reconcile 具备幂等性：不重复创建 bundle，也不重复追加底片', async () => {
+    await root.addFile('idempotent.html', '<div>idempotent</div>');
+
+    const first = await repo.reconcileWorkspace();
+    const second = await repo.reconcileWorkspace();
+
+    expect(first).toHaveLength(1);
+    expect(second).toHaveLength(1);
+    expect(second[0].meta.id).toBe(first[0].meta.id);
+
+    const artifactId = first[0].meta.id;
+    const bundleDir = await (
+      await (await root.getDirectoryHandle('.gallery')).getDirectoryHandle('artifacts')
+    ).getDirectoryHandle(artifactId);
+    const snapshotsDir = await bundleDir.getDirectoryHandle('snapshots');
+    const snapshotNames: string[] = [];
+    for await (const entry of (
+      snapshotsDir as unknown as { values: () => AsyncIterable<FileSystemHandle> }
+    ).values()) {
+      snapshotNames.push(entry.name);
+    }
+    expect(snapshotNames).toEqual(['rev-0001.snapshot']);
+  });
+
+  it('外部修改既有 HTML 时 reconcile 只登记、不自动重写或推进底片（由用户显式操作补快照）', async () => {
+    const created = await repo.createArtifact('user-edit.html', '<div>v1</div>', '用户自改');
+    const artifactId = created.meta.id;
+
+    const handle = await root.getFileHandle('user-edit.html');
+    const writable = await handle.createWritable();
+    await writable.write('<div>user edited outside</div>');
+    await writable.close();
+
+    const reconciled = await repo.reconcileWorkspace();
+
+    expect(reconciled.find((item) => item.meta.id === artifactId)?.meta.currentRevision).toBe(1);
+    expect(await root.readFile('user-edit.html')).toBe('<div>user edited outside</div>');
+    expect(await repo.loadNegativeRevision(artifactId, 1)).toBe('<div>v1</div>');
+    expect(await repo.loadNegativeRevision(artifactId, 2)).toBeNull();
+  });
 });

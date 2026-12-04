@@ -85,3 +85,32 @@ describe('TagQueryEngine', () => {
     });
   });
 });
+
+describe('边界语义', () => {
+  const tags = ['形态:WebGL', '状态:精选'];
+
+  it('空白 query 视为不过滤', () => {
+    expect(TagQueryEngine.match(tags, '')).toBe(true);
+    expect(TagQueryEngine.match(tags, '   ')).toBe(true);
+  });
+
+  it('纯负向 query 在标签不存在时通过', () => {
+    expect(TagQueryEngine.match(tags, '-物理:流体')).toBe(true);
+    expect(TagQueryEngine.match(tags, '-状态:精选')).toBe(false);
+  });
+
+  it('标签匹配不区分大小写', () => {
+    expect(TagQueryEngine.match(tags, '形态:webgl')).toBe(true);
+    expect(TagQueryEngine.match(tags, '形态:WEBGL')).toBe(true);
+  });
+
+  it('非法属性谓词按普通标签处理，不会误命中所有工件', () => {
+    expect(TagQueryEngine.match(tags, 'rating:abc')).toBe(false);
+    expect(TagQueryEngine.match(tags, 'rev:')).toBe(false);
+  });
+
+  it('负向 has:poster 与会话上下文一致', () => {
+    expect(TagQueryEngine.match(tags, '-has:poster', { hasPoster: false })).toBe(true);
+    expect(TagQueryEngine.match(tags, '-has:poster', { hasPoster: true })).toBe(false);
+  });
+});

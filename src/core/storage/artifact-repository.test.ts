@@ -1,6 +1,7 @@
+import { MetaSealEngine } from '@/core/engine/meta-seal';
 import { ArtifactRepository } from '@/core/storage/artifact-repository';
 import { MemoryDirectoryHandle } from '@/test/mock-fs';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 describe('ArtifactRepository 物理持久化与快照体系', () => {
   let root: MemoryDirectoryHandle;
@@ -112,5 +113,174 @@ describe('ArtifactRepository 物理持久化与快照体系', () => {
     // 根文件与沙箱目录全部抹除
     expect(await root.hasFile('trash.html')).toBe(false);
     expect(await root.hasFile(`.gallery/artifacts/${artifactId}/meta.json`)).toBe(false);
+  });
+
+  it('commitRevision：仅元数据变更也推进 revision，并补齐当前 HEAD 的底片与根符印', async () => {
+    const created = await repo.createArtifact('meta-only.html', 'let value = 1;', '仅元数据');
+    const artifactId = created.meta.id;
+
+    const updated = await repo.commitRevision({
+      artifactId,
+      filename: 'meta-only.html',
+      revision: 2,
+      message: '只更新标签与描述',
+      tags: ['形态:原生html', '状态:精选'],
+      description: '元数据-only 提交',
+    });
+
+    expect(updated.currentRevision).toBe(2);
+    expect(updated.history.map((entry) => entry.revision)).toEqual([1, 2]);
+    expect(updated.history[1].message).toBe('只更新标签与描述');
+
+    // 即使调用方没有传 code，也必须有 rev-0002 底片，且内容是当前 HEAD 源码。
+    const snap2Path = `.gallery/artifacts/${artifactId}/snapshots/rev-0002.snapshot`;
+    expect(await root.hasFile(snap2Path)).toBe(true);
+    expect(await root.readFile(snap2Path)).toBe('let value = 1;');
+
+    const currentHtml = await root.readFile('meta-only.html');
+    expect(currentHtml).toContain('"revision": 2');
+    expect(currentHtml).toContain('"状态:精选"');
+    expect(currentHtml).toContain('let value = 1;');
+    expect((currentHtml.match(/<!--@curio/g) || []).length).toBe(1);
+  });
+
+  it('rollback：历史内容作为新 revision 前向推进，旧底片全部保留', async () => {
+    const created = await repo.createArtifact('rollback.html', 'const v = 1;', '回滚样本');
+    const artifactId = created.meta.id;
+
+    await repo.commitRevision({
+      artifactId,
+      filename: 'rollback.html',
+      code: 'const v = 2;',
+      revision: 2,
+      message: '升级到 v2',
+    });
+
+    const rolledBack = await repo.commitRevision({
+      artifactId,
+      filename: 'rollback.html',
+      code: 'const v = 1;',
+      revision: 3,
+      action: 'rollback',
+      message: '还原自版本 REV:1',
+    });
+
+    expect(rolledBack.currentRevision).toBe(3);
+    expect(rolledBack.history.map((entry) => entry.action)).toEqual([
+      'genesis',
+      'patch',
+      'rollback',
+    ]);
+    expect(await repo.loadNegativeRevision(artifactId, 1)).toBe('const v = 1;');
+    expect(await repo.loadNegativeRevision(artifactId, 2)).toBe('const v = 2;');
+    expect(await repo.loadNegativeRevision(artifactId, 3)).toBe('const v = 1;');
+    expect(MetaSealEngine.strip(await repo.loadArtifactSource('rollback.html'))).toBe(
+      'const v = 1;',
+    );
+  });
+
+  it('重复提交同一 revision 时保留一条 history（防御性语义）', async () => {
+    const created = await repo.createArtifact('duplicate-rev.html', 'let x = 0;', '重复版本');
+    const artifactId = created.meta.id;
+
+    await repo.commitRevision({
+      artifactId,
+      filename: 'duplicate-rev.html',
+      code: 'let x = 1;',
+      revision: 2,
+      message: '第一次 REV2',
+    });
+    const second = await repo.commitRevision({
+      artifactId,
+      filename: 'duplicate-rev.html',
+      code: 'let x = 2;',
+      revision: 2,
+      message: '第二次 REV2',
+    });
+
+    const rev2Entries = second.history.filter((entry) => entry.revision === 2);
+    expect(rev2Entries).toHaveLength(1);
+    expect(rev2Entries[0].message).toBe('第二次 REV2');
+    expect(await repo.loadNegativeRevision(artifactId, 2)).toBe('let x = 2;');
+  });
+
+  it('ensureGenesisSnapshot：底片缺失时用 meta 中的物理文件名补齐，不写空文件名', async () => {
+    const created = await repo.createArtifact('genesis.html', '<div>genesis</div>', '创世');
+    const artifactId = created.meta.id;
+
+    const galleryDir = await root.getDirectoryHandle('.gallery');
+    const artifactsDir = await galleryDir.getDirectoryHandle('artifacts');
+    const bundleDir = await artifactsDir.getDirectoryHandle(artifactId);
+    const snapshotsDir = await bundleDir.getDirectoryHandle('snapshots');
+    await (snapshotsDir as unknown as { removeEntry: (name: string) => Promise<void> }).removeEntry(
+      'rev-0001.snapshot',
+    );
+
+    await repo.ensureGenesisSnapshot(artifactId, '<div>genesis</div>');
+
+    expect(await root.hasFile(`.gallery/artifacts/${artifactId}/snapshots/rev-0001.snapshot`)).toBe(
+      true,
+    );
+    const meta = JSON.parse(await root.readFile(`.gallery/artifacts/${artifactId}/meta.json`));
+    expect(meta.filename).toBe('genesis.html');
+    expect(meta.history[0].action).toBe('genesis');
+  });
+
+  it('ensureGenesisSnapshot：bundle 无 meta 且调用方未给文件名时 fail-fast，不写坏数据', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await (
+      await (
+        await root.getDirectoryHandle('.gallery', { create: true })
+      ).getDirectoryHandle('artifacts', { create: true })
+    ).getDirectoryHandle('art_orphan', { create: true });
+
+    await expect(repo.ensureGenesisSnapshot('art_orphan', '<div>orphan</div>')).rejects.toThrow(
+      /缺少物理文件名/,
+    );
+    expect(await root.hasFile('.gallery/artifacts/art_orphan/meta.json')).toBe(false);
+
+    await repo.ensureGenesisSnapshot('art_orphan', '<div>orphan</div>', 'orphan.html');
+    const meta = JSON.parse(await root.readFile('.gallery/artifacts/art_orphan/meta.json'));
+    expect(meta.filename).toBe('orphan.html');
+    expect(await root.readFile('.gallery/artifacts/art_orphan/snapshots/rev-0001.snapshot')).toBe(
+      '<div>orphan</div>',
+    );
+    warnSpy.mockRestore();
+  });
+
+  it('updateArtifactMeta：同时更新 meta.json 与根 HTML 符印，保持一致', async () => {
+    await repo.createArtifact('meta-sync.html', '<div>stamp</div>', '符印同步', ['状态:新建']);
+
+    const updated = await repo.updateArtifactMeta('meta-sync.html', {
+      tags: ['状态:精选'],
+      rating: 4,
+      description: '同步测试',
+    });
+
+    expect(updated.tags).toEqual(['状态:精选']);
+    const metaJson = JSON.parse(await root.readFile(`.gallery/artifacts/${updated.id}/meta.json`));
+    expect(metaJson.tags).toEqual(['状态:精选']);
+    expect(metaJson.rating).toBe(4);
+
+    const html = await root.readFile('meta-sync.html');
+    const sealed = MetaSealEngine.extract(html);
+    expect(sealed?.tags).toEqual(['状态:精选']);
+    expect(sealed?.rating).toBe(4);
+    expect(sealed?.description).toBe('同步测试');
+  });
+
+  it('renameArtifact：源文件不存在时明确失败，不产生孤儿 bundle', async () => {
+    await expect(repo.renameArtifact('missing.html', 'new.html', '新名字')).rejects.toThrow();
+    expect(await root.hasFile('new.html')).toBe(false);
+  });
+
+  it('savePoster：写入 bundle 下的 poster.webp，并返回可用的 Blob URL', async () => {
+    const created = await repo.createArtifact('poster.html', '<canvas></canvas>', '封面样本');
+    const blob = new Blob(['poster-bytes'], { type: 'image/webp' });
+
+    const url = await repo.savePoster('poster.html', blob, created.meta.id);
+
+    expect(url.startsWith('blob:')).toBe(true);
+    expect(await root.hasFile(`.gallery/artifacts/${created.meta.id}/poster.webp`)).toBe(true);
   });
 });

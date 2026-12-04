@@ -78,5 +78,19 @@ export default defineConfig({
     environment: 'node',
     setupFiles: ['./src/test/setup.ts'],
     include: ['src/**/*.{test,spec}.{ts,tsx}'],
+    coverage: {
+      // 覆盖率只统计「纯逻辑 / 文件契约」层；UI 组件由 tests/e2e 的关键旅程覆盖，
+      // 把 App、组件与样式算进来只会稀释指标，不能说明风险。
+      include: [
+        'src/core/**/*.ts',
+        'src/context/**/*.tsx',
+        'src/features/albums/album-resolver.ts',
+        'src/features/gallery/hooks/useArtifactSortAndGroup.ts',
+        'src/features/gallery/hooks/useWorkspaceSync.ts',
+        'src/hooks/useHashRoute.ts',
+        'src/utils/**/*.ts',
+      ],
+      exclude: ['src/**/*.test.{ts,tsx}', 'src/test/**'],
+    },
   },
 });

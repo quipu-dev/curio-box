@@ -14,8 +14,8 @@ export const MetaSealEngine = {
    * 从 HTML 源码前部提取元数据符印（优先解析标准 JSON，降级兼容行文本）
    */
   extract(html: string): ExtractedMeta | null {
-    const headChunk = html.slice(0, 4096);
-    const match = headChunk.match(META_BLOCK_REGEX);
+    // 符印固定在文档最顶部；不再只扫描前 4KB，避免长描述把 JSON 截断后静默返回 null。
+    const match = html.match(META_BLOCK_REGEX);
     if (!match?.[2]) return null;
 
     const rawContent = match[2].trim();
@@ -85,7 +85,8 @@ export const MetaSealEngine = {
       payload.revision = meta.currentRevision;
     }
 
-    const jsonString = JSON.stringify(payload, null, 2);
+    // JSON 字符串里出现 `--` 会让 HTML 注释提前结束；用 JSON 等价的 unicode 转义保住原值。
+    const jsonString = JSON.stringify(payload, null, 2).replace(/--/g, '\\u002d\\u002d');
     return `<!--@curio\n${jsonString}\n-->\n`;
   },
 
@@ -105,6 +106,7 @@ export const MetaSealEngine = {
    * 纯净化剥离头部内嵌符印（供大模型提示词注入及精确 Diff 运算）
    */
   strip(html: string): string {
-    return html.replace(META_BLOCK_REGEX, '').trimStart();
+    // 极端情况下文件里可能残留多个符印；全部剥离，保证主文件只有一个权威符印。
+    return html.replace(new RegExp(META_BLOCK_REGEX.source, 'gi'), '').trimStart();
   },
 };

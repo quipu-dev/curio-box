@@ -183,3 +183,67 @@ add_tag
     });
   });
 });
+
+it('old_doc 在源码中匹配到多处时阻断，而不是只替换第一处造成部分应用', () => {
+  const source = 'const a = 1;\nconst b = 2;\nconst a = 1;';
+  const command = {
+    action: 'patch_file' as const,
+    oldDoc: 'const a = 1;',
+    newDoc: 'const a = 9;',
+  };
+
+  expect(() => {
+    DarkroomApplier.apply(source, command, 0);
+  }).toThrow(/匹配到多处/);
+});
+
+it('CRLF 源码与 CRLF old_doc 先归一化再匹配，输出稳定使用 LF', () => {
+  const source = 'function setup() {\r\n  const speed = 1.0;\r\n}';
+  const command = {
+    action: 'patch_file' as const,
+    oldDoc: '  const speed = 1.0;\r\n',
+    newDoc: '  const speed = 2.0;\r\n',
+  };
+
+  const result = DarkroomApplier.apply(source, command);
+  expect(result).toBe('function setup() {\n  const speed = 2.0;\n}');
+  expect(result).not.toContain('\r\n');
+});
+
+it('未闭合围栏不产生任何指令，预演时明确阻断', () => {
+  const input = '```act\ncommit\n```text\n没有闭合的正文';
+  expect(parsePatchCommands(input)).toEqual([]);
+
+  expect(() => DarkroomApplier.simulate('let a = 1;', [], undefined, [])).toThrow(
+    /未识别到有效的指令块/,
+  );
+});
+
+it('第二条指令冲突时整个预演失败，不返回前半段的部分结果', () => {
+  const source = 'let a = 1;';
+  const commands = parsePatchCommands(`
+\`\`\`act
+patch_file
+\`\`\`
+\`\`\`old_doc
+let a = 1;
+\`\`\`
+\`\`\`new_doc
+let a = 2;
+\`\`\`
+\`\`\`act
+patch_file
+\`\`\`
+\`\`\`old_doc
+let missing = 999;
+\`\`\`
+\`\`\`new_doc
+let missing = 0;
+\`\`\`
+`);
+
+  expect(() => DarkroomApplier.simulate(source, ['形态:canvas'], undefined, commands)).toThrow(
+    /补丁冲突/,
+  );
+  expect(source).toBe('let a = 1;');
+});

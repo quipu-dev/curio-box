@@ -59,9 +59,19 @@ export const SandboxViewport: React.FC<SandboxViewportProps> = ({
     isViewportFreshRef.current = false;
     setLoadingTip('正在自包含化工件资源...');
 
+    // 进度文案只展示「分母确定」的那一段：
+    // 解析阶段依赖数尚不可知，只报已发现数量；进入内联阶段后总数固定，才显示分式。
     const reportProgress = (report: InlineReport) => {
-      if (!isSubscribed || report.total === 0) return;
-      setLoadingTip(`资源内联 (${report.inlined}/${report.total})，正在挂载沙箱...`);
+      if (!isSubscribed) return;
+      if (report.phase === 'discover') {
+        if (report.processed > 0) {
+          setLoadingTip(`正在解析外链资源（已发现 ${report.processed} 项）...`);
+        }
+        return;
+      }
+      if (report.phase === 'inline' && report.total > 0) {
+        setLoadingTip(`正在内联资源 ${report.processed}/${report.total}，随后挂载沙箱...`);
+      }
     };
 
     // 加载期自包含化：外链字体 / 图片 / 样式表全部转 data URI，

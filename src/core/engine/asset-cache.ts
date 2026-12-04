@@ -1,3 +1,5 @@
+import { guessMimeFromUrl } from '@/core/engine/mime-guess';
+
 export interface ExternalAsset {
   url: string;
   type: 'script' | 'style';
@@ -12,19 +14,46 @@ export interface AssetCacheStats {
 
 const CACHE_NAME = 'curio_box_asset_cache_v2';
 
-function blobToBase64(blob: Blob): Promise<string> {
+/**
+ * Blob → data URI。浏览器只按 `blob.type` 生成 mime，遇到无类型响应
+ * （部分 CDN 不返回 content-type）时用调用方推测的 mime 兜底。
+ */
+export function blobToDataUri(blob: Blob, fallbackMime?: string | null): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onloadend = () => {
-      if (typeof reader.result === 'string') {
-        resolve(reader.result);
-      } else {
+      if (typeof reader.result !== 'string') {
         reject(new Error('转换 Base64 Data URI 失败'));
+        return;
       }
+      const result = reader.result;
+      if (fallbackMime && result.startsWith('data:application/octet-stream')) {
+        resolve(result.replace('data:application/octet-stream', `data:${fallbackMime}`));
+        return;
+      }
+      resolve(result);
     };
-    reader.onerror = reject;
+    reader.onerror = () => reject(reader.error ?? new Error('转换 Base64 Data URI 失败'));
     reader.readAsDataURL(blob);
   });
+}
+
+/**
+ * 写入缓存（best-effort）：缓存不可用或写入失败时静默跳过，不影响主流程。
+ */
+async function writeAssetCache(url: string, blob: Blob, remoteMime: string | null): Promise<void> {
+  if (typeof window === 'undefined' || !('caches' in window)) return;
+  try {
+    const cache = await caches.open(CACHE_NAME);
+    const resolvedMime =
+      remoteMime?.split(';')[0].trim() ||
+      blob.type ||
+      guessMimeFromUrl(url) ||
+      'application/octet-stream';
+    const headers = new Headers();
+    headers.set('Content-Type', resolvedMime);
+    await cache.put(url, new Response(blob, { status: 200, headers }));
+  } catch {}
 }
 
 function escapeRegExp(string: string) {
@@ -128,11 +157,13 @@ export const AssetCacheEngine = {
   },
 
   /**
-   * 抓取并将外部资源保存至本地 Cache Storage
-   * 优先级：优先直连 CORS fetch -> 失败则降级通过本地/边缘透明代理
+   * 抓取外部资源：命中缓存直接返回，否则直连 → 边缘代理降级，并顺带写回缓存。
+   * 与 `cacheAsset` 的差别是它不要求 Cache Storage 可用，且返回二进制本体，
+   * 供加载期文档自包含化复用。
    */
-  async cacheAsset(url: string): Promise<boolean> {
-    if (typeof window === 'undefined' || !('caches' in window)) return false;
+  async fetchAsset(url: string): Promise<Blob | null> {
+    const cached = await this.getCachedBlob(url);
+    if (cached) return cached;
 
     let response: Response | null = null;
 
@@ -153,35 +184,29 @@ export const AssetCacheEngine = {
           response = proxyRes;
         }
       } catch {
-        return false;
+        return null;
       }
     }
 
-    if (!response) return false;
+    if (!response) return null;
 
     try {
       const blob = await response.blob();
-      const cache = await caches.open(CACHE_NAME);
-      const headers = new Headers();
-
-      // 基于 URL Pathname 与特征精准推导兜底 MIME，不受 Query 干扰
-      let defaultMime = 'application/javascript';
-      try {
-        const parsed = new URL(url);
-        if (parsed.pathname.endsWith('.css') || parsed.pathname.includes('css')) {
-          defaultMime = 'text/css';
-        }
-      } catch {}
-
-      const remoteMime = response.headers.get('content-type');
-      const resolvedMime = remoteMime ? remoteMime.split(';')[0].trim() : blob.type || defaultMime;
-
-      headers.set('Content-Type', resolvedMime);
-      await cache.put(url, new Response(blob, { status: 200, headers }));
-      return true;
+      await writeAssetCache(url, blob, response.headers.get('content-type'));
+      return blob;
     } catch {
-      return false;
+      return null;
     }
+  },
+
+  /**
+   * 抓取并将外部资源保存至本地 Cache Storage
+   * 优先级：优先直连 CORS fetch -> 失败则降级通过本地/边缘透明代理
+   */
+  async cacheAsset(url: string): Promise<boolean> {
+    if (typeof window === 'undefined' || !('caches' in window)) return false;
+    const blob = await this.fetchAsset(url);
+    return blob !== null;
   },
 
   /**
@@ -211,7 +236,7 @@ export const AssetCacheEngine = {
           assetsWithStatus.push({ ...asset, status: 'cached' });
 
           // 核心演进：无源 Data URI，沙箱 100% 接纳且字符集纯净 (A-Za-z0-9+/=)
-          const base64DataUri = await blobToBase64(blob);
+          const base64DataUri = await blobToDataUri(blob, guessMimeFromUrl(asset.url));
 
           if (asset.type === 'script') {
             const scriptTagPattern = new RegExp(

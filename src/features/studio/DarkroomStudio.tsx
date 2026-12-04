@@ -4,14 +4,12 @@ import { MetaSealEngine } from '@/core/engine/meta-seal';
 import { type PatchSimulationResult, parsePatchCommands } from '@/core/engine/patch-fsm';
 import { galleryStorage } from '@/core/storage/fs-storage';
 import { SandboxViewport } from '@/features/sandbox/SandboxViewport';
-import { captureDisplayMediaFrame } from '@/features/sandbox/screen-capture';
 import { DarkroomAssetsTab } from '@/features/studio/components/DarkroomAssetsTab';
 import { DarkroomCheckoutHud } from '@/features/studio/components/DarkroomCheckoutHud';
 import { DarkroomDiffModal } from '@/features/studio/components/DarkroomDiffModal';
 import { DarkroomHistoryTab } from '@/features/studio/components/DarkroomHistoryTab';
 import { DarkroomPatchTab } from '@/features/studio/components/DarkroomPatchTab';
 import { DarkroomStudioHeader } from '@/features/studio/components/DarkroomStudioHeader';
-import type { CaptureMode } from '@/types';
 import type { Artifact, CommitLogEntry } from '@/types';
 import { Code2, Database, History } from 'lucide-react';
 import type React from 'react';
@@ -62,9 +60,7 @@ export const DarkroomStudio: React.FC<DarkroomStudioProps> = ({
   const [viewingSnapshot, setViewingSnapshot] = useState<ViewingSnapshotState | null>(null);
   const [loadedSourceCode, setLoadedSourceCode] = useState<string>(artifact.sourceCode || '');
 
-  const captureHandleRef = useRef<
-    ((mode?: Exclude<CaptureMode, 'screen'>) => Promise<Blob>) | null
-  >(null);
+  const captureHandleRef = useRef<(() => Promise<Blob>) | null>(null);
 
   // 异步确保暗房源码已完整载入
   useEffect(() => {
@@ -134,19 +130,13 @@ export const DarkroomStudio: React.FC<DarkroomStudioProps> = ({
     toast.info(`已退出版本检视，恢复至最新版本 (REV:${artifact.meta.currentRevision})`);
   };
 
-  const handleCapturePoster = async (mode: CaptureMode = 'auto') => {
+  const handleCapturePoster = async () => {
     try {
-      let blob: Blob;
-      if (mode === 'screen') {
-        toast.info('请在弹窗中选择并确认当前工件窗口以完成真实屏幕截取');
-        blob = await captureDisplayMediaFrame();
-      } else {
-        if (!captureHandleRef.current) {
-          toast.warn('请等待沙箱加载完毕后再截图');
-          return;
-        }
-        blob = await captureHandleRef.current(mode);
+      if (!captureHandleRef.current) {
+        toast.warn('请等待沙箱加载完毕后再截图');
+        return;
       }
+      const blob = await captureHandleRef.current();
 
       const newUrl = await galleryStorage.savePoster(artifact.meta.filename, blob);
       const updated: Artifact = {

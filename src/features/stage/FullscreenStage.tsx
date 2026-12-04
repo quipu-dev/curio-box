@@ -1,21 +1,15 @@
 import { useToast } from '@/context/ToastContext';
 import { galleryStorage } from '@/core/storage/fs-storage';
 import { SandboxViewport } from '@/features/sandbox/SandboxViewport';
-import { captureDisplayMediaFrame } from '@/features/sandbox/screen-capture';
-import type { Artifact, CaptureMode } from '@/types';
+import type { Artifact } from '@/types';
 import {
   Camera,
-  Check,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Code2,
   GripHorizontal,
-  Layers,
   Maximize2,
   Minimize2,
-  Monitor,
-  Sparkles,
   X,
 } from 'lucide-react';
 import type React from 'react';
@@ -29,18 +23,6 @@ interface SavedDockState {
 }
 
 const DOCK_STORAGE_KEY = 'curio_dock_state_v1';
-const CAPTURE_MODE_KEY = 'curio_selected_capture_mode';
-
-const CAPTURE_OPTIONS: {
-  mode: CaptureMode;
-  label: string;
-  icon: React.ComponentType<{ className?: string }>;
-}[] = [
-  { mode: 'auto', label: '智能自动', icon: Sparkles },
-  { mode: 'canvas', label: '硬件画布', icon: Layers },
-  { mode: 'dom', label: 'DOM 视口', icon: Camera },
-  { mode: 'screen', label: '屏幕采集', icon: Monitor },
-];
 
 function getInitialDockState(): SavedDockState {
   if (typeof window === 'undefined') {
@@ -90,22 +72,14 @@ export const FullscreenStage: React.FC<FullscreenStageProps> = ({
   const [dockEdge, setDockEdge] = useState<DockEdge>(initialDock.edge);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [position, setPosition] = useState<{ x: number; y: number }>(initialDock.position);
-  const [captureMode, setCaptureMode] = useState<CaptureMode>(() => {
-    if (typeof window === 'undefined') return 'auto';
-    return (localStorage.getItem(CAPTURE_MODE_KEY) as CaptureMode) || 'auto';
-  });
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
 
   const [loadedSourceCode, setLoadedSourceCode] = useState<string>(artifact.sourceCode || '');
 
   const isDraggingRef = useRef<boolean>(false);
   const dragStartPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const dragOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
-  const captureHandleRef = useRef<
-    ((mode?: Exclude<CaptureMode, 'screen'>) => Promise<Blob>) | null
-  >(null);
+  const captureHandleRef = useRef<(() => Promise<Blob>) | null>(null);
   const stageContainerRef = useRef<HTMLDivElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
 
   const currentIndex = useMemo(() => {
     return artifacts.findIndex((a) => a.meta.filename === artifact.meta.filename);
@@ -178,20 +152,6 @@ export const FullscreenStage: React.FC<FullscreenStageProps> = ({
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [onClose, handlePrev, handleNext]);
-
-  useEffect(() => {
-    const handleOutside = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setIsMenuOpen(false);
-      }
-    };
-    if (isMenuOpen) {
-      document.addEventListener('mousedown', handleOutside);
-    }
-    return () => {
-      document.removeEventListener('mousedown', handleOutside);
-    };
-  }, [isMenuOpen]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     isDraggingRef.current = true;
@@ -272,19 +232,13 @@ export const FullscreenStage: React.FC<FullscreenStageProps> = ({
     } catch {}
   };
 
-  const handleCapturePoster = async (mode: CaptureMode = captureMode) => {
+  const handleCapturePoster = async () => {
     try {
-      let blob: Blob;
-      if (mode === 'screen') {
-        toast.info('请在弹窗中选择并确认当前工件窗口以完成真实屏幕截取');
-        blob = await captureDisplayMediaFrame();
-      } else {
-        if (!captureHandleRef.current) {
-          toast.warn('预览尚未就绪，无法截图');
-          return;
-        }
-        blob = await captureHandleRef.current(mode);
+      if (!captureHandleRef.current) {
+        toast.warn('预览尚未就绪，无法截图');
+        return;
       }
+      const blob = await captureHandleRef.current();
 
       const newUrl = await galleryStorage.savePoster(artifact.meta.filename, blob);
       const updated: Artifact = {
@@ -340,7 +294,7 @@ export const FullscreenStage: React.FC<FullscreenStageProps> = ({
         }`}
         onMouseEnter={() => setIsExpanded(true)}
         onMouseLeave={() => {
-          if (!isDraggingRef.current && !isMenuOpen) {
+          if (!isDraggingRef.current) {
             setIsExpanded(false);
           }
         }}
@@ -423,68 +377,15 @@ export const FullscreenStage: React.FC<FullscreenStageProps> = ({
                 {artifact.meta.name}
               </span>
 
-              {/* 截屏按钮（移动端直截，桌面端支持切换模式） */}
-              <div ref={menuRef} className="relative flex items-center">
-                <div className="flex items-center bg-zinc-800/80 border border-zinc-700 rounded overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={() => handleCapturePoster(captureMode)}
-                    className="p-1.5 hover:bg-zinc-700 transition-colors text-zinc-300 hover:text-white flex items-center gap-1"
-                    title={`截取当前画面为封面 [${captureMode}]`}
-                  >
-                    <Camera className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsMenuOpen((prev) => !prev)}
-                    className="hidden sm:inline-block p-1 hover:bg-zinc-700 transition-colors border-l border-zinc-700 text-zinc-400 hover:text-white"
-                    title="选择截屏模式"
-                  >
-                    <ChevronDown className="w-2.5 h-2.5" />
-                  </button>
-                </div>
-
-                {isMenuOpen && (
-                  <div
-                    className={`absolute z-50 w-44 bg-zinc-900 border border-zinc-700 rounded-lg shadow-2xl p-1 text-[11px] font-mono text-zinc-200 ${
-                      dockEdge === 'bottom' ? 'bottom-full mb-2 left-0' : 'top-full mt-2 left-0'
-                    }`}
-                  >
-                    <div className="px-2 py-0.5 text-[9px] uppercase tracking-wider text-zinc-500 border-b border-zinc-800 mb-0.5">
-                      捕获方式
-                    </div>
-                    {CAPTURE_OPTIONS.map((opt) => {
-                      const Icon = opt.icon;
-                      const isSel = opt.mode === captureMode;
-                      return (
-                        <button
-                          key={opt.mode}
-                          type="button"
-                          onClick={() => {
-                            setCaptureMode(opt.mode);
-                            try {
-                              localStorage.setItem(CAPTURE_MODE_KEY, opt.mode);
-                            } catch {}
-                            setIsMenuOpen(false);
-                            handleCapturePoster(opt.mode);
-                          }}
-                          className={`flex items-center justify-between w-full px-2 py-1.5 rounded transition-colors ${
-                            isSel
-                              ? 'bg-status-info-bg text-status-info font-medium'
-                              : 'hover:bg-zinc-800 text-zinc-300'
-                          }`}
-                        >
-                          <div className="flex items-center gap-1.5">
-                            <Icon className="w-3.5 h-3.5" />
-                            <span>{opt.label}</span>
-                          </div>
-                          {isSel && <Check className="w-3 h-3" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+              {/* 单一截图入口：没有模式，没有下拉 */}
+              <button
+                type="button"
+                onClick={handleCapturePoster}
+                className="p-1.5 bg-zinc-800/80 border border-zinc-700 rounded hover:bg-zinc-700 transition-colors text-zinc-300 hover:text-white"
+                title="截取当前画面为封面"
+              >
+                <Camera className="w-3.5 h-3.5" />
+              </button>
 
               <button
                 type="button"
@@ -551,9 +452,9 @@ export const FullscreenStage: React.FC<FullscreenStageProps> = ({
 
               <button
                 type="button"
-                onClick={() => handleCapturePoster(captureMode)}
+                onClick={handleCapturePoster}
                 className="p-1.5 hover:bg-surface-subtle rounded transition-colors text-zinc-300 hover:text-white"
-                title={`截取当前画面为封面 [${captureMode}]`}
+                title="截取当前画面为封面"
               >
                 <Camera className="w-3.5 h-3.5" />
               </button>

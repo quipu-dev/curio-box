@@ -33,7 +33,13 @@ export function artifactCard(page: Page, filename: string) {
 
 export async function openInspector(page: Page, filename: string): Promise<void> {
   // 深链 #/inspect/<filename> 在刷新后会自动恢复抽屉；此时再点卡片会把它切换关闭。
+  // 抽屉恢复发生在 OPFS 载入之后，带深链时必须等它出现，不能抢先判定「未打开」。
   const drawer = page.locator('aside[aria-label="工件档案信息栏"]');
+  const hash = await page.evaluate(() => window.location.hash);
+  if (hash.startsWith('#/inspect/')) {
+    await expect(drawer).toBeVisible();
+    return;
+  }
   if (await drawer.isVisible()) return;
   await artifactCard(page, filename).locator('h3').click();
   await expect(drawer).toBeVisible();

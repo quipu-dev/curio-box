@@ -1,0 +1,186 @@
+// @vitest-environment jsdom
+import {
+  DocumentInliner,
+  applyCssUrlMap,
+  extractCssUrls,
+  getAttribute,
+  guessMimeFromUrl,
+  isInlinableUrl,
+  removeAttribute,
+  resolveAssetUrl,
+  setAttribute,
+} from '@/core/engine/document-inliner';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+class BlobFileReader {
+  public result: string | ArrayBuffer | null = null;
+  public onloadend: (() => void) | null = null;
+  public onerror: ((error: unknown) => void) | null = null;
+
+  async readAsDataURL(blob: Blob): Promise<void> {
+    try {
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let binary = '';
+      for (const byte of bytes) {
+        binary += String.fromCharCode(byte);
+      }
+      this.result = `data:${blob.type || 'application/octet-stream'};base64,${btoa(binary)}`;
+      this.onloadend?.();
+    } catch (error) {
+      this.onerror?.(error);
+    }
+  }
+}
+
+function assetLoader(assets: Record<string, { body: string; type: string }>) {
+  return vi.fn(async (url: string) => {
+    const asset = assets[url];
+    if (!asset) return null;
+    return new Blob([asset.body], { type: asset.type });
+  });
+}
+
+describe('URL 判定', () => {
+  it('只认绝对 http(s) 外链', () => {
+    expect(isInlinableUrl('https://cdn.example/a.png')).toBe(true);
+    expect(isInlinableUrl('http://cdn.example/a.png')).toBe(true);
+    expect(isInlinableUrl('data:image/png;base64,AAA')).toBe(false);
+    expect(isInlinableUrl('blob:https://x/y')).toBe(false);
+    expect(isInlinableUrl('/local.png')).toBe(false);
+    expect(isInlinableUrl(null)).toBe(false);
+  });
+
+  it('相对引用按基准地址解析，无基准时放弃', () => {
+    expect(resolveAssetUrl('fonts/a.woff2', 'https://cdn.example/css/main.css')).toBe(
+      'https://cdn.example/css/fonts/a.woff2',
+    );
+    expect(resolveAssetUrl('./a.png', 'https://cdn.example/css/main.css')).toBe(
+      'https://cdn.example/css/a.png',
+    );
+    expect(resolveAssetUrl('fonts/a.woff2', null)).toBeNull();
+    expect(resolveAssetUrl('data:image/png;base64,AAA', 'https://cdn.example/a.css')).toBeNull();
+  });
+
+  it('按扩展名推测 MIME', () => {
+    expect(guessMimeFromUrl('https://x/a.woff2?v=1')).toBe('font/woff2');
+    expect(guessMimeFromUrl('https://x/a.png')).toBe('image/png');
+    expect(guessMimeFromUrl('https://x/a')).toBeNull();
+  });
+});
+
+describe('CSS 引用处理', () => {
+  it('提取并去重，跳过 data URI 与锚点', () => {
+    const css =
+      '@font-face{src:url(a.woff2)} .x{background:url("a.woff2")} .y{background:url(#grad)} .z{background:url(data:image/png;base64,AA)}';
+    expect(extractCssUrls(css)).toEqual(['a.woff2']);
+  });
+
+  it('只替换解析成功的引用，其余保持原样', () => {
+    const css = "a{background:url('a.png')} b{background:url(b.png)}";
+    const next = applyCssUrlMap(css, (url) =>
+      url === 'a.png' ? 'data:image/png;base64,AAA' : null,
+    );
+    expect(next).toContain('url("data:image/png;base64,AAA")');
+    expect(next).toContain('url(b.png)');
+  });
+});
+
+describe('标签属性工具', () => {
+  it('读写删属性，并转义双引号', () => {
+    const tag = '<img class="x" src="https://a/b.png">';
+    expect(getAttribute(tag, 'src')).toBe('https://a/b.png');
+    const next = setAttribute(tag, 'src', 'data:x;base64,"A"');
+    expect(next).toContain('src="data:x;base64,&quot;A&quot;"');
+    expect(removeAttribute('<img src="a" srcset="b 1x">', 'srcset')).toBe('<img src="a">');
+  });
+});
+
+describe('DocumentInliner.compile', () => {
+  beforeEach(() => {
+    vi.stubGlobal('FileReader', BlobFileReader);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('没有外链时原样返回', async () => {
+    const load = vi.fn(async () => null);
+    const { html, report } = await DocumentInliner.compile('<div>local</div>', { loadAsset: load });
+    expect(html).toBe('<div>local</div>');
+    expect(report.total).toBe(0);
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it('外链样式表展开为 <style>，其中的相对字体与图片一并内联', async () => {
+    const load = assetLoader({
+      'https://cdn.example/css/main.css': {
+        body: '@font-face{font-family:X;src:url(fonts/x.woff2)} .bg{background:url(./bg.png)}',
+        type: 'text/css',
+      },
+      'https://cdn.example/css/fonts/x.woff2': { body: 'FONT', type: 'font/woff2' },
+      'https://cdn.example/css/bg.png': { body: 'PNG', type: 'image/png' },
+    });
+
+    const html =
+      '<html><head><link rel="stylesheet" href="https://cdn.example/css/main.css"></head></html>';
+    const result = await DocumentInliner.compile(html, { loadAsset: load });
+
+    expect(result.html).not.toContain('<link');
+    expect(result.html).toContain('<style>');
+    expect(result.html).toContain('data:font/woff2;base64,');
+    expect(result.html).toContain('data:image/png;base64,');
+    expect(result.report.total).toBe(3);
+    expect(result.report.inlined).toBe(3);
+    expect(result.html).not.toContain('data-curio-base');
+  });
+
+  it('脚本原文不会被文本改写误伤', async () => {
+    const load = assetLoader({
+      'https://cdn.example/logo.png': { body: 'PNG', type: 'image/png' },
+    });
+    const script = 'const tpl = `<img src="https://cdn.example/logo.png">`;';
+
+    const html = `<html><head><script>${script}</script></head><body><img src="https://cdn.example/logo.png"></body></html>`;
+    const result = await DocumentInliner.compile(html, { loadAsset: load });
+
+    expect(result.html).toContain(script);
+    expect(result.html.match(/data:image\/png;base64,/g)?.length).toBe(1);
+  });
+
+  it('超出预算时跳过该资源并保留原标签', async () => {
+    const load = assetLoader({
+      'https://cdn.example/big.png': { body: 'X'.repeat(2048), type: 'image/png' },
+    });
+    const html = '<img src="https://cdn.example/big.png">';
+    const result = await DocumentInliner.compile(html, { loadAsset: load, maxBytes: 64 });
+
+    expect(result.html).toBe(html);
+    expect(result.report.overflowed).toBe(true);
+    expect(result.report.skipped[0]).toMatchObject({ reason: 'budget-exceeded' });
+  });
+
+  it('抓取失败时保留原标签并记录原因', async () => {
+    const load = vi.fn(async () => null);
+    const html = '<img src="https://cdn.example/gone.png">';
+    const result = await DocumentInliner.compile(html, { loadAsset: load });
+
+    expect(result.html).toBe(html);
+    expect(result.report.total).toBe(1);
+    expect(result.report.skipped[0]).toMatchObject({ reason: 'fetch-failed' });
+  });
+
+  it('img 内联后移除 srcset，data URI 不被重复抓取', async () => {
+    const load = assetLoader({
+      'https://cdn.example/logo.png': { body: 'PNG', type: 'image/png' },
+    });
+    const html =
+      '<img src="https://cdn.example/logo.png" srcset="https://cdn.example/logo2.png 2x">' +
+      '<img src="data:image/png;base64,AAAA">';
+    const result = await DocumentInliner.compile(html, { loadAsset: load });
+
+    expect(result.html).not.toContain('srcset');
+    expect(result.html).toContain('src="data:image/png;base64,');
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+});

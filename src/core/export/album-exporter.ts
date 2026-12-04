@@ -125,13 +125,59 @@ function createZipBlob(files: ZipFileEntry[]): Blob {
 }
 
 /**
+ * 完整 HTML 文本转义：用于 <title>、文本节点与普通属性值。
+ * 只替换双引号无法防御 </script>、<img onerror> 等注入，导出文件会被破坏。
+ */
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (char) => {
+    switch (char) {
+      case '&':
+        return '&amp;';
+      case '<':
+        return '&lt;';
+      case '>':
+        return '&gt;';
+      case '"':
+        return '&quot;';
+      case "'":
+        return '&#39;';
+      default:
+        return char;
+    }
+  });
+}
+
+/**
+ * 安全地嵌入 <script> 的 JSON：把能提前闭合脚本或改变 HTML 解析的字符
+ * 转为等价的 \uXXXX 转义，JS 解析结果不变，但 HTML 解析器不会误判。
+ */
+function stringifyForInlineScript(value: unknown): string {
+  return JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, (char) => {
+    switch (char) {
+      case '<':
+        return '\\u003c';
+      case '>':
+        return '\\u003e';
+      case '&':
+        return '\\u0026';
+      case '\u2028':
+        return '\\u2028';
+      case '\u2029':
+        return '\\u2029';
+      default:
+        return char;
+    }
+  });
+}
+
+/**
  * 生成自包含独立的离线画册查看器单页 HTML
  */
 function generateOfflineViewerHtml(album: AlbumMeta, artifacts: Artifact[]): string {
-  const safeTitle = album.title.replace(/"/g, '&quot;');
-  const safeDesc = (album.description || '').replace(/"/g, '&quot;');
+  const safeTitle = escapeHtml(album.title);
+  const safeDesc = escapeHtml(album.description || '');
 
-  const itemsJson = JSON.stringify(
+  const itemsJson = stringifyForInlineScript(
     artifacts.map((a, i) => ({
       index: i + 1,
       name: a.meta.name,
@@ -196,7 +242,9 @@ function generateOfflineViewerHtml(album: AlbumMeta, artifacts: Artifact[]): str
     items.forEach((item, i) => {
       const btn = document.createElement('button');
       btn.className = 'item-btn' + (i === 0 ? ' active' : '');
-      btn.innerHTML = '<div>' + item.index + '. ' + item.name + '</div>';
+      const label = document.createElement('div');
+      label.textContent = item.index + '. ' + item.name;
+      btn.appendChild(label);
       btn.onclick = () => renderItem(i);
       listEl.appendChild(btn);
     });

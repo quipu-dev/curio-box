@@ -359,8 +359,22 @@ export class ArtifactRepository {
 
       const writeTasks: Promise<void>[] = [];
 
-      if (code !== undefined) {
-        const pureCode = MetaSealEngine.strip(code);
+      // 修订号前进但调用方未提供新代码时，也要把当前 HEAD 源码固化成本版底片，
+      // 并同步根 HTML 的符印，避免出现「历史里有 REV:N、底片链里却没有 rev-N」的断链。
+      let resolvedCode = code;
+      const previousRevision = existingMeta?.currentRevision ?? 0;
+      if (resolvedCode === undefined && revision > previousRevision && filename) {
+        try {
+          const fileHandle = await this.dirHandle.getFileHandle(filename);
+          const file = await fileHandle.getFile();
+          resolvedCode = MetaSealEngine.strip(await file.text());
+        } catch (err) {
+          console.warn(`读取当前 HEAD 源码失败，跳过 REV:${revision} 底片固化 [${filename}]:`, err);
+        }
+      }
+
+      if (resolvedCode !== undefined) {
+        const pureCode = MetaSealEngine.strip(resolvedCode);
         const snapshotsDir = await bundleDir.getDirectoryHandle(SNAPSHOTS_DIR, { create: true });
         const snapFilename = `rev-${String(revision).padStart(4, '0')}.snapshot`;
         const stampedContent = MetaSealEngine.inject(pureCode, updatedMeta);
@@ -607,22 +621,35 @@ export class ArtifactRepository {
     }
   }
 
-  public async ensureGenesisSnapshot(artifactId: string, initialContent: string): Promise<void> {
+  public async ensureGenesisSnapshot(
+    artifactId: string,
+    initialContent: string,
+    filename?: string,
+  ): Promise<void> {
     if (!this.dirHandle) return;
     try {
       const existingRev1 = await this.loadNegativeRevision(artifactId, 1);
-      if (!existingRev1) {
-        await this.commitRevision({
-          artifactId,
-          filename: '',
-          code: initialContent,
-          revision: 1,
-          action: 'genesis',
-          message: '初始版本',
-        });
+      if (existingRev1) return;
+
+      const existingMeta = await this.loadBundleMeta(artifactId);
+      const resolvedFilename = existingMeta?.filename || filename;
+      if (!resolvedFilename) {
+        throw new Error(
+          `无法为工件 [${artifactId}] 创建创世快照：缺少物理文件名（meta.json 与调用参数均未提供）`,
+        );
       }
+
+      await this.commitRevision({
+        artifactId,
+        filename: resolvedFilename,
+        code: initialContent,
+        revision: 1,
+        action: 'genesis',
+        message: '初始版本',
+      });
     } catch (err) {
       console.warn('初始版本检验或写入异常:', err);
+      throw err;
     }
   }
 

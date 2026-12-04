@@ -124,8 +124,12 @@ export class GalleryStorage {
     return this.artifacts.reconcileWorkspace();
   }
 
-  public ensureGenesisSnapshot(artifactId: string, initialContent: string): Promise<void> {
-    return this.artifacts.ensureGenesisSnapshot(artifactId, initialContent);
+  public ensureGenesisSnapshot(
+    artifactId: string,
+    initialContent: string,
+    filename?: string,
+  ): Promise<void> {
+    return this.artifacts.ensureGenesisSnapshot(artifactId, initialContent, filename);
   }
 
   public createArtifact(

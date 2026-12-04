@@ -36,3 +36,43 @@ describe('DiffEngine', () => {
     expect(textToEmpty.deletions).toBeGreaterThanOrEqual(1);
   });
 });
+
+describe('DiffEngine 不变量', () => {
+  const fixtures: [string, string][] = [
+    ['a\nb\nc', 'a\nB\nc'],
+    ['', 'x\ny'],
+    ['x\ny', ''],
+    ['same', 'same'],
+    ['a\nb\nc\nd', 'a\nc\nd\ne'],
+    ['头\n中\n尾', '头\n新\n中\n尾'],
+  ];
+
+  it.each(fixtures)('删除 delete 行、保留正常与 add 行可还原新文本 (%#)', (oldText, newText) => {
+    const result = computeLineDiff(oldText, newText);
+    const rebuilt = result.lines
+      .filter((line) => line.type !== 'delete')
+      .map((line) => line.content)
+      .join('\n');
+
+    expect(rebuilt).toBe(newText);
+  });
+
+  it('行号按各自侧连续递增，normal 行两侧都有行号', () => {
+    const result = computeLineDiff('a\nb\nc', 'a\nx\nb\nc');
+
+    let oldLine = 0;
+    let newLine = 0;
+    for (const line of result.lines) {
+      if (line.oldLineNumber !== undefined) {
+        expect(line.oldLineNumber).toBe(++oldLine);
+      }
+      if (line.newLineNumber !== undefined) {
+        expect(line.newLineNumber).toBe(++newLine);
+      }
+      if (line.type === 'normal') {
+        expect(line.oldLineNumber).toBeDefined();
+        expect(line.newLineNumber).toBeDefined();
+      }
+    }
+  });
+});

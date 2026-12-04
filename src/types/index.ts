@@ -21,6 +21,38 @@ export interface Tag {
   value: string;
 }
 
+export type TagConfidence = 'low' | 'medium' | 'high';
+
+/**
+ * 单条自动识别标签。它是可丢弃、可重建的派生数据，
+ * 与手动标签（ArtifactBundleMeta.tags）严格分离。
+ */
+export interface AutoTagRecord {
+  /** 规范化标签串，如 "形态:threejs" */
+  tag: string;
+  /** 规则 id，如 "three"；忽略与重扫以它为准 */
+  ruleId: string;
+  /** 展示名，如 "three.js" */
+  label: string;
+  /** 规则分类，如 "3D" */
+  category: string;
+  score: number;
+  confidence: TagConfidence;
+  /** 从 CDN URL 抽出的版本，如 "r128"；不进标签串 */
+  version?: string;
+  evidence: string[];
+}
+
+export interface AutoTagState {
+  generatedAt: string;
+  ruleSetVersion: number;
+  /** 剥掉符印后的源码指纹，用于判断是否过期 */
+  contentHash: string;
+  records: AutoTagRecord[];
+  /** 被用户显式忽略的 ruleId；重扫不会复活 */
+  dismissed: string[];
+}
+
 /**
  * 历史快照版本提交记录（对标 Git Commit）
  */
@@ -36,11 +68,14 @@ export interface CommitLogEntry {
  * 严格存储于 .gallery/artifacts/<artifactId>/meta.json
  */
 export interface ArtifactBundleMeta {
-  schemaVersion: 2;
+  schemaVersion: 3;
   id: string;
   filename: string;
   name: string;
+  /** 仅手动标签；自动标签存于 autoTags */
   tags: string[];
+  /** 自动技术栈标签（派生层，可整段清除后重建） */
+  autoTags?: AutoTagState;
   currentRevision: number;
   createdAt: string;
   updatedAt: string;
@@ -111,6 +146,11 @@ export interface SmartAlbumMeta extends AlbumBaseMeta {
   type: 'smart';
   query: string; // 标签查询表达式，如 "形态:webgl 物理:粒子"
   sortBy?: AlbumSortOption; // 智能册内排序规则
+  /**
+   * 是否把自动技术栈标签纳入匹配。
+   * 兼容语义：旧画册缺省为 false（成员保持不变）；新建画册显式写 true。
+   */
+  includeAutoTags?: boolean;
 }
 
 export type AlbumMeta = ManualAlbumMeta | SmartAlbumMeta;

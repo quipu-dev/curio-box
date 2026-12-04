@@ -1,0 +1,614 @@
+{
+  "version": 1,
+  "defaults": {
+    "threshold": 2,
+    "url_weight": 4,
+    "import_weight": 4,
+    "code_weight": 2,
+    "weak_weight": 1
+  },
+  "tags": [
+    {
+      "id": "three",
+      "label": "three.js",
+      "category": "3D",
+      "urls": ["three(?:\\.min)?\\.js", "three@[\\d.]+", "/three/r\\d+/"],
+      "imports": ["^three$", "^three/"],
+      "code": ["\\bTHREE\\.[A-Z]", "new\\s+THREE\\."],
+      "versions": ["three\\.js/(r\\d+)", "three@([\\d.]+)"],
+      "note": "三维场景；r128 是模型最常吐出的冻结版本，新版官方文档要求 importmap。"
+    },
+    {
+      "id": "three-addons",
+      "label": "three.js addons",
+      "category": "3D",
+      "urls": [
+        "three@[\\d.]+/examples/",
+        "three\\.js/r\\d+/.*(?:OrbitControls|EffectComposer|GLTFLoader)"
+      ],
+      "code": [
+        "\\bOrbitControls\\b",
+        "\\bEffectComposer\\b",
+        "\\bUnrealBloomPass\\b",
+        "\\bGLTFLoader\\b"
+      ],
+      "versions": ["three@([\\d.]+)"],
+      "note": "OrbitControls、后处理、模型加载器等非核心模块。"
+    },
+    {
+      "id": "p5",
+      "label": "p5.js",
+      "category": "3D",
+      "urls": ["p5(?:\\.min)?\\.js", "p5@[\\d.]+"],
+      "imports": ["^p5$"],
+      "code": ["new\\s+p5\\s*\\(", "function\\s+setup\\s*\\(", "function\\s+draw\\s*\\("],
+      "versions": ["p5@([\\d.]+)"],
+      "note": "创意编程；setup/draw 是它的固定骨架。"
+    },
+    {
+      "id": "babylon",
+      "label": "Babylon.js",
+      "category": "3D",
+      "urls": ["babylon(?:\\.min)?\\.js", "@babylonjs/"],
+      "imports": ["^@babylonjs/"],
+      "code": ["\\bBABYLON\\.[A-Z]"],
+      "note": "另一套 3D 引擎，出现频率低于 three.js。"
+    },
+    {
+      "id": "phaser",
+      "label": "Phaser",
+      "category": "3D",
+      "urls": ["phaser(?:\\.min)?\\.js", "phaser@[\\d.]+"],
+      "code": ["new\\s+Phaser\\.Game", "\\bPhaser\\.Scene\\b"],
+      "note": "2D 游戏引擎，常见于「做一个游戏」类单页。"
+    },
+    {
+      "id": "aframe",
+      "label": "A-Frame",
+      "category": "3D",
+      "urls": ["aframe(?:\\.min)?\\.js", "aframe@[\\d.]+"],
+      "code": ["<a-scene\\b", "<a-entity\\b"],
+      "note": "声明式 WebVR，HTML 标签本身就是技术信号。"
+    },
+    {
+      "id": "regl",
+      "label": "regl",
+      "category": "3D",
+      "urls": ["regl(?:\\.min)?\\.js"],
+      "code": ["\\bregl\\s*\\(\\s*\\{"],
+      "note": "轻量 WebGL 封装，常见于 shader 密集型单页。"
+    },
+    {
+      "id": "leaflet",
+      "label": "Leaflet",
+      "category": "地图",
+      "urls": ["leaflet(?:\\.min)?\\.(?:js|css)", "leaflet@[\\d.]+"],
+      "code": ["\\bL\\.map\\s*\\(", "\\bL\\.tileLayer\\b"],
+      "note": "二维地图。"
+    },
+    {
+      "id": "mapbox",
+      "label": "Mapbox GL",
+      "category": "地图",
+      "urls": ["mapbox-gl(?:\\.js|\\.css)?", "mapbox-gl@[\\d.]+"],
+      "code": ["\\bmapboxgl\\.Map\\b"],
+      "note": "矢量瓦片地图。"
+    },
+    {
+      "id": "deckgl",
+      "label": "deck.gl",
+      "category": "地图",
+      "urls": ["deck\\.gl", "@deck\\.gl/"],
+      "code": ["new\\s+Deck\\s*\\(", "\\bScatterplotLayer\\b"],
+      "note": "大规模地理数据可视化。"
+    },
+    {
+      "id": "d3",
+      "label": "D3",
+      "category": "图表",
+      "urls": ["(?:^|/)d3(?:\\.v\\d+)?(?:\\.min)?\\.js", "d3@[\\d.]+"],
+      "imports": ["^d3$", "^d3-"],
+      "code": ["\\bd3\\.(?:select|selectAll|scale\\w*|axis\\w*|force\\w*|geo\\w*|line|arc)\\b"],
+      "versions": ["d3@([\\d.]+)"],
+      "note": "数据驱动 DOM/SVG，也会被用来画力导向图。"
+    },
+    {
+      "id": "chartjs",
+      "label": "Chart.js",
+      "category": "图表",
+      "urls": ["chart(?:\\.min)?\\.js", "chart\\.js@[\\d.]+"],
+      "imports": ["^chart\\.js$", "^chart\\.js/"],
+      "code": ["new\\s+Chart\\s*\\(", "\\bChart\\.register\\b"],
+      "versions": ["chart\\.js@([\\d.]+)"],
+      "note": "最常见的「一张图」库。"
+    },
+    {
+      "id": "echarts",
+      "label": "ECharts",
+      "category": "图表",
+      "urls": ["echarts(?:\\.min)?\\.js", "echarts@[\\d.]+"],
+      "imports": ["^echarts$", "^echarts/"],
+      "code": ["\\becharts\\.init\\s*\\("],
+      "note": "中文语料里很常见，尤其是仪表盘。"
+    },
+    {
+      "id": "plotly",
+      "label": "Plotly",
+      "category": "图表",
+      "urls": ["plotly(?:\\.min)?\\.js", "plotly\\.js"],
+      "imports": ["^plotly"],
+      "code": ["\\bPlotly\\.(?:newPlot|react|addTraces)\\b"],
+      "note": "科学绘图，Claude 沙箱白名单内。"
+    },
+    {
+      "id": "vega",
+      "label": "Vega / Vega-Lite",
+      "category": "图表",
+      "urls": ["vega(?:-lite)?(?:\\.min)?\\.js", "vega@[\\d.]+"],
+      "imports": ["^vega$", "^vega-lite$"],
+      "code": ["\\bvegaEmbed\\s*\\(", "\"\\$schema\".*vega"],
+      "note": "声明式图表语法。"
+    },
+    {
+      "id": "cytoscape",
+      "label": "Cytoscape.js",
+      "category": "图表",
+      "urls": ["cytoscape(?:\\.min)?\\.js", "cytoscape@[\\d.]+"],
+      "imports": ["^cytoscape$"],
+      "code": ["\\bcytoscape\\s*\\(\\s*\\{"],
+      "note": "图/网络拓扑，常配 dagre 布局。"
+    },
+    {
+      "id": "mermaid",
+      "label": "Mermaid",
+      "category": "图表",
+      "urls": ["mermaid(?:\\.min)?\\.js", "mermaid@[\\d.]+"],
+      "imports": ["^mermaid$"],
+      "code": ["\\bmermaid\\.(?:initialize|render)\\b"],
+      "versions": ["mermaid@([\\d.]+)"],
+      "note": "文本转流程图；也常被宿主直接渲染而不是库调用。"
+    },
+    {
+      "id": "visnetwork",
+      "label": "vis-network",
+      "category": "图表",
+      "urls": ["vis-network(?:\\.min)?\\.js", "vis-network@[\\d.]+"],
+      "code": ["new\\s+vis\\.Network", "\\bvis\\.DataSet\\b"],
+      "note": "交互式网络图。"
+    },
+    {
+      "id": "konva",
+      "label": "Konva",
+      "category": "图表",
+      "urls": ["konva(?:\\.min)?\\.js", "konva@[\\d.]+"],
+      "code": ["new\\s+Konva\\.Stage", "\\bKonva\\.Layer\\b"],
+      "note": "Canvas 场景图，常用于拖拽编辑器。"
+    },
+    {
+      "id": "fabric",
+      "label": "Fabric.js",
+      "category": "图表",
+      "urls": ["fabric(?:\\.min)?\\.js", "fabric@[\\d.]+"],
+      "code": ["new\\s+fabric\\.Canvas", "\\bfabric\\.Rect\\b"],
+      "note": "Canvas 对象模型，常见于白板/图片编辑器。"
+    },
+    {
+      "id": "panzoom",
+      "label": "Panzoom",
+      "category": "图表",
+      "urls": ["panzoom(?:\\.min)?\\.js", "@panzoom/panzoom"],
+      "code": ["\\bPanzoom\\s*\\("],
+      "note": "配合 SVG/图做缩放平移。"
+    },
+    {
+      "id": "tone",
+      "label": "Tone.js",
+      "category": "音频",
+      "urls": ["(?:^|/)Tone\\.js", "tone@[\\d.]+", "/tone/[\\d.]+/"],
+      "imports": ["^tone$", "^tone/"],
+      "code": ["\\bTone\\.[A-Z]", "new\\s+Tone\\."],
+      "versions": ["tone@([\\d.]+)", "/tone/([\\d.]+)/"],
+      "note": "WebAudio 合成与音序；单页音乐原型的默认选择。"
+    },
+    {
+      "id": "howler",
+      "label": "Howler.js",
+      "category": "音频",
+      "urls": ["howler(?:\\.min)?\\.js", "howler@[\\d.]+"],
+      "code": ["new\\s+Howl\\s*\\(", "\\bHowler\\."],
+      "note": "音频播放封装，偏游戏音效。"
+    },
+    {
+      "id": "wavesurfer",
+      "label": "wavesurfer.js",
+      "category": "音频",
+      "urls": ["wavesurfer(?:\\.min)?\\.js", "wavesurfer\\.js@"],
+      "code": ["\\bWaveSurfer\\.create"],
+      "note": "波形可视化与音频标注。"
+    },
+    {
+      "id": "vexflow",
+      "label": "VexFlow",
+      "category": "音频",
+      "urls": ["vexflow(?:\\.min)?\\.js", "vexflow@[\\d.]+"],
+      "code": ["new\\s+Vex\\.Factory", "\\bVex\\.Flow\\b"],
+      "note": "五线谱排版。"
+    },
+    {
+      "id": "abcjs",
+      "label": "abcjs",
+      "category": "音频",
+      "urls": ["abcjs"],
+      "code": ["\\bABCJS\\.renderAbc"],
+      "note": "ABC 记谱法渲染与播放。"
+    },
+    {
+      "id": "katex",
+      "label": "KaTeX",
+      "category": "数学",
+      "urls": ["katex(?:\\.min)?\\.(?:js|css)", "katex@[\\d.]+"],
+      "imports": ["^katex$", "^katex/"],
+      "code": ["\\bkatex\\.render\\b", "\\brenderMathInElement\\b", "class=\"katex"],
+      "versions": ["katex@([\\d.]+)", "/KaTeX/([\\d.]+)/"],
+      "note": "公式排版；数学类单页几乎必带。"
+    },
+    {
+      "id": "mathjax",
+      "label": "MathJax",
+      "category": "数学",
+      "urls": ["mathjax", "MathJax\\.js"],
+      "code": ["\\bMathJax\\.(?:typeset|Hub|tex)\\b", "class=\"MathJax"],
+      "note": "另一套公式排版，常在 Markdown 导出页出现。"
+    },
+    {
+      "id": "mathjs",
+      "label": "math.js",
+      "category": "数学",
+      "urls": ["mathjs", "math(?:\\.min)?\\.js"],
+      "imports": ["^mathjs$"],
+      "code": ["\\bmath\\.(?:evaluate|parse|simplify)\\b"],
+      "note": "符号/数值计算，常与公式渲染一起出现。"
+    },
+    {
+      "id": "tailwind",
+      "label": "Tailwind CSS",
+      "category": "UI",
+      "urls": ["cdn\\.tailwindcss\\.com", "tailwindcss@[\\d.]+"],
+      "code": ["@tailwind\\s+(?:base|components|utilities)", "tailwind\\.config\\s*="],
+      "versions": ["tailwindcss\\.com/([\\d.]+)"],
+      "note": "CDN 版 Tailwind（浏览器内 JIT）；只有 class 没有脚本时也能靠 URL 认出。"
+    },
+    {
+      "id": "bootstrap",
+      "label": "Bootstrap",
+      "category": "UI",
+      "urls": ["bootstrap(?:\\.bundle)?(?:\\.min)?\\.(?:js|css)", "bootstrap@[\\d.]+"],
+      "code": [
+        "\\bbootstrap\\.(?:Tooltip|Modal|Collapse)\\b",
+        "class=\"[^\"]*\\b(?:container-fluid|navbar-expand)"
+      ],
+      "note": "传统 CSS 框架，LLM 仍常用来快速搭版。"
+    },
+    {
+      "id": "react",
+      "label": "React",
+      "category": "UI",
+      "urls": [
+        "react(?:-dom)?(?:@[\\d.]+)?(?:/umd/|\\.production|\\.development)",
+        "/react@[\\d.]+"
+      ],
+      "imports": ["^react$", "^react-dom", "^react/"],
+      "code": ["\\bReactDOM\\.(?:createRoot|render)\\b", "\\bReact\\.createElement\\b"],
+      "versions": ["react@([\\d.]+)"],
+      "note": "沙箱里的 React 常以 UMD + Babel 或宿主内置 import 出现。"
+    },
+    {
+      "id": "babel",
+      "label": "Babel Standalone",
+      "category": "UI",
+      "urls": ["@babel/standalone", "babel(?:\\.min)?\\.js"],
+      "code": ["type=\"text/babel\"", "type='text/babel'"],
+      "note": "浏览器内 JSX 转译；它是「单文件 React」的关键旁证。"
+    },
+    {
+      "id": "vue",
+      "label": "Vue",
+      "category": "UI",
+      "urls": ["vue(?:@[\\d.]+)?(?:/dist/|\\.global|\\.min)?\\.js", "vue@[\\d.]+", "vue@[\\d.]+/"],
+      "imports": ["^vue$"],
+      "code": ["\\bVue\\.createApp\\b", "new\\s+Vue\\s*\\("],
+      "versions": ["vue@([\\d.]+)"],
+      "note": "单文件 Vue 常见于中文语料。"
+    },
+    {
+      "id": "svelte",
+      "label": "Svelte",
+      "category": "UI",
+      "urls": ["svelte@[\\d.]+", "svelte/"],
+      "imports": ["^svelte$", "^svelte/"],
+      "code": ["\\bnew\\s+SvelteComponent\\b"],
+      "note": "无构建的单页里较少见。"
+    },
+    {
+      "id": "alpine",
+      "label": "Alpine.js",
+      "category": "UI",
+      "urls": ["alpinejs", "alpine\\.min\\.js"],
+      "code": ["x-data=", "x-on:", "@click="],
+      "note": "轻量声明式交互，常配 Tailwind。"
+    },
+    {
+      "id": "htmx",
+      "label": "htmx",
+      "category": "UI",
+      "urls": ["htmx(?:\\.min)?\\.js", "htmx\\.org"],
+      "code": ["hx-get=", "hx-post=", "hx-trigger="],
+      "note": "超媒体交互，适合小工具页。"
+    },
+    {
+      "id": "jquery",
+      "label": "jQuery",
+      "category": "UI",
+      "urls": ["jquery(?:-\\d[\\d.]*)?(?:\\.min)?\\.js", "jquery@[\\d.]+"],
+      "imports": ["^jquery$"],
+      "code": ["\\$\\s*\\(\\s*(?:document|function|#)"],
+      "note": "老派但仍在训练语料里高频。"
+    },
+    {
+      "id": "lucide",
+      "label": "Lucide",
+      "category": "UI",
+      "urls": ["lucide(?:-react)?(?:@[\\d.]+)?", "lucide\\.min\\.js"],
+      "imports": ["^lucide-react$", "^lucide$"],
+      "code": ["\\blucide\\.createIcons\\b"],
+      "note": "图标库，Claude 沙箱白名单内。"
+    },
+    {
+      "id": "fontawesome",
+      "label": "Font Awesome",
+      "category": "UI",
+      "urls": ["font-?awesome", "fontawesome"],
+      "code": ["class=\"[^\"]*\\bfa[srb]?\\s+fa-"],
+      "note": "图标字体。"
+    },
+    {
+      "id": "gsap",
+      "label": "GSAP",
+      "category": "动画",
+      "urls": ["gsap(?:\\.min)?\\.js", "gsap@[\\d.]+"],
+      "imports": ["^gsap$", "^gsap/"],
+      "code": ["\\bgsap\\.(?:to|from|fromTo|timeline|registerPlugin)\\b"],
+      "versions": ["gsap@([\\d.]+)"],
+      "note": "时间轴动画，LLM 做「电影感」页面时常用。"
+    },
+    {
+      "id": "anime",
+      "label": "anime.js",
+      "category": "动画",
+      "urls": ["anime(?:\\.min)?\\.js", "animejs@[\\d.]+"],
+      "code": ["\\banime\\s*\\(\\s*\\{"],
+      "note": "轻量补间动画。"
+    },
+    {
+      "id": "lenis",
+      "label": "Lenis",
+      "category": "动画",
+      "urls": ["lenis(?:\\.min)?\\.js", "@studio-freight/lenis"],
+      "code": ["new\\s+Lenis\\s*\\("],
+      "note": "平滑滚动，常见于营销页。"
+    },
+    {
+      "id": "lodash",
+      "label": "Lodash",
+      "category": "工具",
+      "urls": ["lodash(?:\\.min)?\\.js", "lodash@[\\d.]+"],
+      "imports": ["^lodash$", "^lodash/"],
+      "code": ["\\b_\\.(?:map|filter|debounce|throttle|cloneDeep)\\b"],
+      "note": "通用工具库，Claude 沙箱白名单内。"
+    },
+    {
+      "id": "papaparse",
+      "label": "PapaParse",
+      "category": "工具",
+      "urls": ["papaparse(?:\\.min)?\\.js", "papaparse@[\\d.]+"],
+      "imports": ["^papaparse$"],
+      "code": ["\\bPapa\\.(?:parse|unparse)\\b"],
+      "note": "CSV 解析。"
+    },
+    {
+      "id": "xlsx",
+      "label": "SheetJS",
+      "category": "工具",
+      "urls": ["xlsx(?:\\.full)?(?:\\.min)?\\.js", "xlsx@[\\d.]+"],
+      "imports": ["^xlsx$"],
+      "code": ["\\bXLSX\\.(?:read|utils|write)\\b"],
+      "note": "Excel 读写。"
+    },
+    {
+      "id": "jszip",
+      "label": "JSZip",
+      "category": "工具",
+      "urls": ["jszip(?:\\.min)?\\.js", "jszip@[\\d.]+"],
+      "imports": ["^jszip$"],
+      "code": ["new\\s+JSZip\\s*\\("],
+      "note": "浏览器内打包/解包。"
+    },
+    {
+      "id": "pdfjs",
+      "label": "PDF.js",
+      "category": "工具",
+      "urls": ["pdf(?:\\.min)?\\.js", "pdfjs-dist"],
+      "imports": ["^pdfjs-dist"],
+      "code": ["\\bpdfjsLib\\."],
+      "note": "PDF 预览。"
+    },
+    {
+      "id": "marked",
+      "label": "marked",
+      "category": "工具",
+      "urls": ["marked(?:\\.min)?\\.js", "marked@[\\d.]+"],
+      "imports": ["^marked$"],
+      "code": ["\\bmarked\\.parse\\b"],
+      "note": "Markdown 渲染。"
+    },
+    {
+      "id": "prism",
+      "label": "Prism",
+      "category": "工具",
+      "urls": ["prism(?:\\.min)?\\.(?:js|css)", "prismjs"],
+      "code": ["\\bPrism\\.highlightAll\\b", "class=\"language-"],
+      "note": "代码高亮。"
+    },
+    {
+      "id": "codemirror",
+      "label": "CodeMirror",
+      "category": "工具",
+      "urls": ["codemirror", "@codemirror/"],
+      "imports": ["^codemirror$", "^@codemirror/"],
+      "code": ["\\bCodeMirror\\s*\\("],
+      "note": "代码编辑器。"
+    },
+    {
+      "id": "monaco",
+      "label": "Monaco Editor",
+      "category": "工具",
+      "urls": ["monaco-editor", "monaco"],
+      "imports": ["^monaco-editor"],
+      "code": ["\\bmonaco\\.editor\\."],
+      "note": "VS Code 同款编辑器。"
+    },
+    {
+      "id": "socketio",
+      "label": "Socket.IO",
+      "category": "工具",
+      "urls": ["socket\\.io(?:\\.min)?\\.js", "socket\\.io-client"],
+      "imports": ["^socket\\.io-client$"],
+      "code": ["\\bio\\s*\\(\\s*\\)", "\\bsocket\\.on\\s*\\("],
+      "note": "实时通信。"
+    },
+    {
+      "id": "fetch-api",
+      "label": "Fetch API",
+      "category": "工具",
+      "code": ["\\bfetch\\s*\\(", "\\bXMLHttpRequest\\b"],
+      "note": "原生网络请求；跨域/接口测试页的典型信号。"
+    },
+    {
+      "id": "axios",
+      "label": "Axios",
+      "category": "工具",
+      "urls": ["axios(?:\\.min)?\\.js", "axios@[\\d.]+"],
+      "imports": ["^axios$"],
+      "code": ["\\baxios\\.(?:get|post|create)\\b"],
+      "note": "HTTP 客户端。"
+    },
+    {
+      "id": "tensorflow",
+      "label": "TensorFlow.js",
+      "category": "工具",
+      "urls": ["tf(?:\\.min)?\\.js", "tensorflow", "@tensorflow/tfjs"],
+      "imports": ["^@tensorflow/tfjs"],
+      "code": ["\\btf\\.(?:sequential|tensor|model)\\b"],
+      "note": "浏览器内推理/训练。"
+    },
+    {
+      "id": "statsjs",
+      "label": "stats.js",
+      "category": "工具",
+      "urls": ["stats(?:\\.min)?\\.js"],
+      "code": ["new\\s+Stats\\s*\\("],
+      "note": "帧率面板。"
+    },
+    {
+      "id": "gui",
+      "label": "lil-gui / dat.GUI",
+      "category": "工具",
+      "urls": ["lil-gui", "dat\\.gui"],
+      "imports": ["^lil-gui$", "^dat\\.gui$"],
+      "code": ["new\\s+(?:GUI|lil\\.GUI)\\s*\\("],
+      "note": "调试参数面板。"
+    },
+    {
+      "id": "canvas2d",
+      "label": "Canvas 2D",
+      "category": "原生",
+      "code": ["getContext\\s*\\(\\s*['\"]2d['\"]"],
+      "note": "原生 2D 画布；没有外部库也能画。"
+    },
+    {
+      "id": "webgl",
+      "label": "WebGL",
+      "category": "原生",
+      "code": [
+        "getContext\\s*\\(\\s*['\"]webgl2?['\"]",
+        "\\bgl\\.(?:createShader|drawArrays|drawElements)\\b"
+      ],
+      "note": "直接写 WebGL；与 three.js 可以同时出现。"
+    },
+    {
+      "id": "webgpu",
+      "label": "WebGPU",
+      "category": "原生",
+      "code": ["navigator\\.gpu", "\\bGPUDevice\\b", "\\bcreateRenderPipeline\\b"],
+      "note": "新管线，2025 后单页里开始出现。"
+    },
+    {
+      "id": "webaudio",
+      "label": "Web Audio",
+      "category": "原生",
+      "code": [
+        "new\\s+(?:window\\.)?(?:webkit)?AudioContext\\b",
+        "\\bOfflineAudioContext\\b",
+        "\\bcreateOscillator\\b"
+      ],
+      "note": "原生音频；Tone.js 之外的常见选择。"
+    },
+    {
+      "id": "shader",
+      "label": "GLSL shader",
+      "category": "原生",
+      "code": [
+        "\\bgl_FragColor\\b",
+        "#version\\s+300\\s+es",
+        "precision\\s+(?:highp|mediump)\\s+float",
+        "\\bgl_Position\\b"
+      ],
+      "note": "内联 GLSL；常与 three/regl/裸 WebGL 同时出现。"
+    },
+    {
+      "id": "svg",
+      "label": "SVG",
+      "category": "原生",
+      "code": ["<svg\\b"],
+      "note": "只表示页面含矢量图形；图标也会命中，不一定是主渲染方式。"
+    },
+    {
+      "id": "css3d",
+      "label": "CSS 3D",
+      "category": "原生",
+      "code": ["preserve-3d", "rotate3d\\s*\\(", "translateZ\\s*\\("],
+      "note": "用 DOM/CSS 做 3D，不碰 WebGL。"
+    },
+    {
+      "id": "web-worker",
+      "label": "Web Worker",
+      "category": "原生",
+      "code": ["new\\s+Worker\\s*\\("],
+      "note": "后台线程。"
+    },
+    {
+      "id": "offscreen-canvas",
+      "label": "OffscreenCanvas",
+      "category": "原生",
+      "code": ["\\bOffscreenCanvas\\b"],
+      "note": "离屏画布 / 双缓冲。"
+    },
+    {
+      "id": "web-components",
+      "label": "Web Components",
+      "category": "原生",
+      "code": ["\\bcustomElements\\.define\\s*\\("],
+      "note": "自定义元素。"
+    }
+  ]
+}

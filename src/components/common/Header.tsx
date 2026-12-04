@@ -34,6 +34,7 @@ interface HeaderProps {
   onToggleTheme: () => void;
   onOpenSettings: () => void;
   allTags?: string[];
+  autoTags?: string[];
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -53,6 +54,7 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleTheme,
   onOpenSettings,
   allTags,
+  autoTags,
 }) => {
   const { settings } = useSettings();
   const [isCreateMenuOpen, setIsCreateMenuOpen] = useState(false);
@@ -134,7 +136,9 @@ export const Header: React.FC<HeaderProps> = ({
             value={searchQuery}
             onChange={onSearchChange}
             allTags={allTags || []}
+            autoTags={autoTags || []}
             allowPredicates={true}
+            allowSourceQualifiers={true}
             placeholder={
               currentView === 'albums'
                 ? '按标题、简介或智能标签检索画册...'
@@ -159,7 +163,9 @@ export const Header: React.FC<HeaderProps> = ({
               value={searchQuery}
               onChange={onSearchChange}
               allTags={allTags || []}
+              autoTags={autoTags || []}
               allowPredicates={true}
+              allowSourceQualifiers={true}
               placeholder="输入标签或名称搜索..."
               className="w-full bg-background border border-border rounded-lg pl-9 pr-3 py-1.5 text-xs text-main placeholder:text-muted focus:outline-none focus:border-status-info font-mono"
             />

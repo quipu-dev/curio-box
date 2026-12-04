@@ -41,6 +41,8 @@ describe('SettingsContext', () => {
     expect(result.current.settings).toEqual({
       enableGrouping: false,
       defaultCreationMode: 'clipboard',
+      autoTagOnImport: true,
+      autoTagsInSearch: true,
     });
   });
 

@@ -1,6 +1,7 @@
 import { MetaSealEngine } from '@/core/engine/meta-seal';
 import { ArtifactRepository } from '@/core/storage/artifact-repository';
 import { MemoryDirectoryHandle } from '@/test/mock-fs';
+import type { AutoTagState } from '@/types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 describe('ArtifactRepository 物理持久化与快照体系', () => {
@@ -36,7 +37,7 @@ describe('ArtifactRepository 物理持久化与快照体系', () => {
     const metaPath = `.gallery/artifacts/${artifactId}/meta.json`;
     expect(await root.hasFile(metaPath)).toBe(true);
     const metaJson = JSON.parse(await root.readFile(metaPath));
-    expect(metaJson.schemaVersion).toBe(2);
+    expect(metaJson.schemaVersion).toBe(3);
     expect(metaJson.currentRevision).toBe(1);
     expect(metaJson.history.length).toBe(1);
     expect(metaJson.history[0].action).toBe('genesis');
@@ -47,6 +48,47 @@ describe('ArtifactRepository 物理持久化与快照体系', () => {
     const snapCode = await root.readFile(snapPath);
     expect(snapCode).toBe(rawCode);
     expect(snapCode).not.toContain('<!--@curio');
+  });
+
+  it('updateAutoTags：只写 meta.json，不改写根 HTML 符印，也不新增修订', async () => {
+    const created = await repo.createArtifact(
+      'auto-tag.html',
+      '<html><body>auto</body></html>',
+      '自动标签',
+    );
+    const artifactId = created.meta.id;
+    const beforeHtml = await root.readFile('auto-tag.html');
+
+    const autoTags: AutoTagState = {
+      generatedAt: '2026-01-01T00:00:00.000Z',
+      ruleSetVersion: 1,
+      contentHash: 'deadbeef',
+      dismissed: [],
+      records: [
+        {
+          tag: '形态:threejs',
+          ruleId: 'three',
+          label: 'three.js',
+          category: '3D',
+          score: 8,
+          confidence: 'high',
+          version: 'r128',
+          evidence: ['url: three.min.js'],
+        },
+      ],
+    };
+
+    const updated = await repo.updateAutoTags('auto-tag.html', autoTags);
+    expect(updated.autoTags?.records[0].tag).toBe('形态:threejs');
+    expect(updated.currentRevision).toBe(1);
+
+    // 根 HTML 与符印保持原样：自动标签不应污染源码
+    expect(await root.readFile('auto-tag.html')).toBe(beforeHtml);
+    expect(await root.readFile('auto-tag.html')).not.toContain('autoTags');
+
+    const metaJson = JSON.parse(await root.readFile(`.gallery/artifacts/${artifactId}/meta.json`));
+    expect(metaJson.autoTags.records).toHaveLength(1);
+    expect(metaJson.schemaVersion).toBe(3);
   });
 
   it('commitRevision：正确推进版本至 REV:2，写入新快照并同步 HTML 符印', async () => {

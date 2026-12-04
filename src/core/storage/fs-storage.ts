@@ -6,6 +6,7 @@ import type {
   AlbumMeta,
   Artifact,
   ArtifactBundleMeta,
+  AutoTagState,
   CommitLogEntry,
   CreateAlbumInput,
   StorageDriverType,
@@ -138,8 +139,9 @@ export class GalleryStorage {
     name: string,
     tags?: string[],
     description?: string,
+    autoTags?: AutoTagState,
   ): Promise<Artifact> {
-    return this.artifacts.createArtifact(filename, content, name, tags, description);
+    return this.artifacts.createArtifact(filename, content, name, tags, description, autoTags);
   }
 
   public loadArtifactSource(filename: string): Promise<string> {
@@ -172,6 +174,13 @@ export class GalleryStorage {
     partialMeta: Partial<Omit<ArtifactBundleMeta, 'history' | 'id'>>,
   ): Promise<ArtifactBundleMeta> {
     return this.artifacts.updateArtifactMeta(filename, partialMeta);
+  }
+
+  public updateAutoTags(
+    filename: string,
+    autoTags: AutoTagState | undefined,
+  ): Promise<ArtifactBundleMeta> {
+    return this.artifacts.updateAutoTags(filename, autoTags);
   }
 
   public renameArtifact(

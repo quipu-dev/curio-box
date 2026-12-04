@@ -1,7 +1,12 @@
 import { TagAutocompleteInput } from '@/components/common/TagAutocompleteInput';
+import { useSettings } from '@/context/SettingsContext';
 import { MetaSealEngine } from '@/core/engine/meta-seal';
+import { RULE_SET_VERSION } from '@/core/engine/stack-rules';
+import { type StackTagHit, analyseHtml, hashSource } from '@/core/engine/stack-tagger';
+import { mergeAutoTags } from '@/core/engine/tag-provenance';
 import { TitleSanitizerEngine } from '@/core/engine/title-sanitizer';
 import { SandboxViewport } from '@/features/sandbox/SandboxViewport';
+import type { ArtifactBundleMeta, AutoTagState } from '@/types';
 import { html } from '@codemirror/lang-html';
 import { oneDark } from '@codemirror/theme-one-dark';
 import CodeMirror from '@uiw/react-codemirror';
@@ -17,7 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import type React from 'react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 interface ArtifactComposerModalProps {
   initialCode: string;
@@ -30,6 +35,7 @@ interface ArtifactComposerModalProps {
     name: string;
     tags: string[];
     description?: string;
+    autoTags?: AutoTagState;
   }) => Promise<void>;
 }
 
@@ -41,6 +47,7 @@ export const ArtifactComposerModal: React.FC<ArtifactComposerModalProps> = ({
   onSave,
 }) => {
   // 装配初始化时优先探测源码内部是否存在符印
+  const { settings } = useSettings();
   const initialSeal = useMemo(() => MetaSealEngine.extract(initialCode), [initialCode]);
 
   const [sourceCode, setSourceCode] = useState<string>(initialCode);
@@ -59,6 +66,9 @@ export const ArtifactComposerModal: React.FC<ArtifactComposerModalProps> = ({
   const [activeMobileView, setActiveMobileView] = useState<'preview' | 'code'>('preview');
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
+  const [autoHits, setAutoHits] = useState<StackTagHit[]>([]);
+  const [selectedAutoRules, setSelectedAutoRules] = useState<Set<string>>(new Set());
+  const autoTouchedRef = useRef<Set<string>>(new Set());
 
   // 支持 Ctrl+S 或 Cmd+S 快捷键保存
   const handleEditorKeyDown = (e: React.KeyboardEvent) => {
@@ -72,6 +82,57 @@ export const ArtifactComposerModal: React.FC<ArtifactComposerModalProps> = ({
   const lineCount = useMemo(() => {
     return sourceCode.split('\n').length;
   }, [sourceCode]);
+
+  // 源码变化后防抖识别；用户手动勾选/取消的规则在后续重算中保持选择意图
+  useEffect(() => {
+    if (!settings.autoTagOnImport) {
+      setAutoHits([]);
+      setSelectedAutoRules(new Set());
+      return;
+    }
+    const timer = setTimeout(() => {
+      const analysis = analyseHtml(sourceCode);
+      setAutoHits(analysis.hits);
+      setSelectedAutoRules((prev) => {
+        const next = new Set<string>();
+        for (const hit of analysis.hits) {
+          if (autoTouchedRef.current.has(hit.ruleId)) {
+            if (prev.has(hit.ruleId)) next.add(hit.ruleId);
+          } else if (hit.defaultSelected) {
+            next.add(hit.ruleId);
+          }
+        }
+        return next;
+      });
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [sourceCode, settings.autoTagOnImport]);
+
+  const toggleAutoRule = (ruleId: string) => {
+    autoTouchedRef.current.add(ruleId);
+    setSelectedAutoRules((prev) => {
+      const next = new Set(prev);
+      if (next.has(ruleId)) next.delete(ruleId);
+      else next.add(ruleId);
+      return next;
+    });
+  };
+
+  const toggleAllAutoRules = () => {
+    setSelectedAutoRules((prev) => {
+      const allSelected = autoHits.every((hit) => prev.has(hit.ruleId));
+      const next = new Set<string>();
+      if (!allSelected) {
+        for (const hit of autoHits) {
+          next.add(hit.ruleId);
+          autoTouchedRef.current.add(hit.ruleId);
+        }
+      } else {
+        for (const hit of autoHits) autoTouchedRef.current.add(hit.ruleId);
+      }
+      return next;
+    });
+  };
 
   // 提交保存落盘（方案 A：工件名称严格映射文件名）
   const handlePerformSave = async () => {
@@ -94,6 +155,28 @@ export const ArtifactComposerModal: React.FC<ArtifactComposerModalProps> = ({
       .map((t) => t.trim())
       .filter(Boolean);
 
+    let autoTags: AutoTagState | undefined;
+    if (settings.autoTagOnImport && autoHits.length > 0) {
+      const now = new Date().toISOString();
+      const baseMeta: ArtifactBundleMeta = {
+        schemaVersion: 3,
+        id: 'composer-preview',
+        filename: uniqueFile,
+        name: finalName,
+        tags: parsedTags,
+        currentRevision: 1,
+        createdAt: now,
+        updatedAt: now,
+        history: [],
+      };
+      const merged = mergeAutoTags(
+        baseMeta,
+        autoHits.filter((hit) => selectedAutoRules.has(hit.ruleId)),
+        { contentHash: hashSource(sourceCode), ruleSetVersion: RULE_SET_VERSION },
+      );
+      if (merged.records.length > 0) autoTags = merged;
+    }
+
     try {
       setIsSaving(true);
       setErrorMsg('');
@@ -103,6 +186,7 @@ export const ArtifactComposerModal: React.FC<ArtifactComposerModalProps> = ({
         name: finalName,
         tags: parsedTags,
         description: artifactDesc.trim() || undefined,
+        autoTags,
       });
       onClose();
     } catch (err: unknown) {
@@ -249,6 +333,51 @@ export const ArtifactComposerModal: React.FC<ArtifactComposerModalProps> = ({
             />
           </div>
         </div>
+
+        {settings.autoTagOnImport && (
+          <div className="bg-background border-b border-border px-3 md:px-6 py-2 flex flex-wrap items-center gap-2 text-[11px] font-mono">
+            <span className="flex items-center gap-1.5 text-muted uppercase tracking-wider text-[10px]">
+              <Sparkles className="w-3 h-3 text-status-info" />
+              <span>自动识别</span>
+            </span>
+            {autoHits.length === 0 ? (
+              <span className="text-muted opacity-70">未识别到技术栈标签</span>
+            ) : (
+              <>
+                {autoHits.map((hit) => {
+                  const selected = selectedAutoRules.has(hit.ruleId);
+                  return (
+                    <button
+                      key={hit.ruleId}
+                      type="button"
+                      onClick={() => toggleAutoRule(hit.ruleId)}
+                      title={`${hit.label} · ${hit.confidence} 置信度${hit.version ? ` · ${hit.version}` : ''}\n${hit.evidence.join('\n')}`}
+                      className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 transition-colors ${
+                        selected
+                          ? 'border-dashed border-status-info-border bg-status-info-bg text-main'
+                          : 'border-dashed border-border bg-surface-subtle text-muted opacity-60 line-through'
+                      }`}
+                    >
+                      <Sparkles className="w-2.5 h-2.5 text-status-info opacity-70" />
+                      <span>{hit.tag}</span>
+                      {hit.version && <span className="text-[9px] text-muted">{hit.version}</span>}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={toggleAllAutoRules}
+                  className="px-1.5 py-0.5 rounded border border-border text-[10px] text-muted hover:text-main"
+                >
+                  {autoHits.every((hit) => selectedAutoRules.has(hit.ruleId)) ? '全不选' : '全选'}
+                </button>
+                <span className="text-[10px] text-muted opacity-70">
+                  勾选项将作为自动标签保存，可随时清除
+                </span>
+              </>
+            )}
+          </div>
+        )}
 
         {errorMsg && (
           <div className="bg-status-error-bg border-b border-status-error-border text-status-error px-6 py-2 text-xs font-mono">

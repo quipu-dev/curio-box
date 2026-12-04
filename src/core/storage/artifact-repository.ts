@@ -1,6 +1,12 @@
 import { MetaSealEngine } from '@/core/engine/meta-seal';
 import { deleteCachedRecord, getAllCachedRecords, putCachedRecord } from '@/core/storage/idb';
-import type { Artifact, ArtifactBundleMeta, CommitLogEntry, ProjectedIndexRecord } from '@/types';
+import type {
+  Artifact,
+  ArtifactBundleMeta,
+  AutoTagState,
+  CommitLogEntry,
+  ProjectedIndexRecord,
+} from '@/types';
 
 const GALLERY_DIR = '.gallery';
 const ARTIFACTS_DIR = 'artifacts';
@@ -224,6 +230,7 @@ export class ArtifactRepository {
     name: string,
     tags: string[] = ['形态:原生html', '状态:新建'],
     description = '',
+    autoTags?: AutoTagState,
   ): Promise<Artifact> {
     const now = new Date().toISOString();
     const artifactId = `art_${Math.random().toString(16).slice(2, 10)}`;
@@ -238,11 +245,12 @@ export class ArtifactRepository {
     ];
 
     const bundleMeta: ArtifactBundleMeta = {
-      schemaVersion: 2,
+      schemaVersion: 3,
       id: artifactId,
       name,
       filename,
       tags,
+      ...(autoTags ? { autoTags } : {}),
       description: description.trim() || undefined,
       currentRevision: 1,
       createdAt: now,
@@ -322,7 +330,7 @@ export class ArtifactRepository {
     const existingMeta = await this.loadBundleMeta(artifactId);
 
     const baseMeta: ArtifactBundleMeta = existingMeta || {
-      schemaVersion: 2,
+      schemaVersion: 3,
       id: artifactId,
       name: filename.replace(/\.html$/, ''),
       filename,
@@ -345,6 +353,7 @@ export class ArtifactRepository {
 
     const updatedMeta: ArtifactBundleMeta = {
       ...baseMeta,
+      schemaVersion: 3,
       currentRevision: revision,
       updatedAt: now,
       history: commitHistory,
@@ -455,10 +464,13 @@ export class ArtifactRepository {
       await writable.write(JSON.stringify(meta, null, 2));
       await writable.close();
 
+      // 只改元数据时保留既有索引里的 HTML 时间戳，避免 reconcile 误判源码变更。
+      const cached = await getAllCachedRecords();
+      const previous = cached.find((record) => record.id === meta.id);
       putCachedRecord({
         id: meta.id,
         filename: meta.filename,
-        htmlLastModified: 0,
+        htmlLastModified: previous?.htmlLastModified ?? 0,
         bundleLastModified: new Date(meta.updatedAt).getTime(),
         meta,
         hasPoster: this.posterUrlMap.has(meta.id),
@@ -483,11 +495,12 @@ export class ArtifactRepository {
     const updated: ArtifactBundleMeta = existingMeta
       ? {
           ...existingMeta,
+          schemaVersion: 3,
           ...partialMeta,
           updatedAt: now,
         }
       : {
-          schemaVersion: 2,
+          schemaVersion: 3,
           id: artifactId || `art_${Math.random().toString(16).slice(2, 10)}`,
           name: filename.replace(/\.html$/, ''),
           filename,
@@ -515,6 +528,39 @@ export class ArtifactRepository {
       console.warn(`同步更新 HTML 文件符印失败 [${filename}]:`, e);
     }
 
+    return updated;
+  }
+
+  /**
+   * 只更新自动标签层：写 meta.json 与索引投影，不重写根 HTML 符印，
+   * 也不产生版本修订。自动标签是派生数据，不应污染源码与底片链。
+   */
+  public async updateAutoTags(
+    filename: string,
+    autoTags: AutoTagState | undefined,
+  ): Promise<ArtifactBundleMeta> {
+    if (!this.dirHandle) {
+      throw new Error('演示模式下暂不支持写入自动标签');
+    }
+
+    const artifactId = await this.findArtifactIdByFilename(filename);
+    if (!artifactId) {
+      throw new Error(`未找到工件 [${filename}] 的沙盒 ID`);
+    }
+    const existingMeta = await this.loadBundleMeta(artifactId);
+    if (!existingMeta) {
+      throw new Error(`未找到工件 [${filename}] 的元数据`);
+    }
+
+    const now = new Date().toISOString();
+    const updated: ArtifactBundleMeta = {
+      ...existingMeta,
+      schemaVersion: 3,
+      ...(autoTags ? { autoTags } : { autoTags: undefined }),
+      updatedAt: now,
+    };
+
+    await this.saveMeta(updated);
     return updated;
   }
 
@@ -558,12 +604,13 @@ export class ArtifactRepository {
     const updatedMeta: ArtifactBundleMeta = currentMeta
       ? {
           ...currentMeta,
+          schemaVersion: 3,
           filename: newFilename,
           name: resolvedName,
           updatedAt: now,
         }
       : {
-          schemaVersion: 2,
+          schemaVersion: 3,
           id: artifactId,
           filename: newFilename,
           name: resolvedName,
@@ -753,7 +800,7 @@ export class ArtifactRepository {
     return [
       {
         meta: {
-          schemaVersion: 2,
+          schemaVersion: 3,
           id: 'art_fluid2d',
           name: '纳维-斯托克斯二维流体仿真',
           filename: 'fluid-simulation.html',

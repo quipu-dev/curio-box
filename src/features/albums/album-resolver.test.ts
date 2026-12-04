@@ -160,3 +160,60 @@ describe('buildAlbumView', () => {
     expect(album).not.toHaveProperty('artifactCount');
   });
 });
+
+describe('智能画册与自动标签', () => {
+  const autoState = (tag: string, ruleId: string) => ({
+    generatedAt: '2026-01-01T00:00:00.000Z',
+    ruleSetVersion: 1,
+    contentHash: 'deadbeef',
+    records: [
+      {
+        tag,
+        ruleId,
+        label: ruleId,
+        category: '3D',
+        score: 4,
+        confidence: 'high' as const,
+        evidence: ['url: x'],
+      },
+    ],
+    dismissed: [],
+  });
+
+  const artifact = makeArtifact({
+    tags: ['形态:原生html'],
+    autoTags: autoState('形态:threejs', 'three'),
+  });
+
+  it('旧画册（未声明 includeAutoTags）默认不纳入自动标签', () => {
+    const album = makeSmartAlbum({ query: '形态:threejs' });
+    expect(resolveAlbumArtifacts(album, [artifact])).toEqual([]);
+  });
+
+  it('可通过默认选项或画册显式开关纳入自动标签', () => {
+    const album = makeSmartAlbum({ query: '形态:threejs' });
+    expect(resolveAlbumArtifacts(album, [artifact], { defaultIncludeAutoTags: true })).toHaveLength(
+      1,
+    );
+
+    const explicit = makeSmartAlbum({ query: '形态:threejs', includeAutoTags: true });
+    expect(resolveAlbumArtifacts(explicit, [artifact])).toHaveLength(1);
+
+    const optOut = makeSmartAlbum({ query: '形态:threejs', includeAutoTags: false });
+    expect(resolveAlbumArtifacts(optOut, [artifact], { defaultIncludeAutoTags: true })).toEqual([]);
+  });
+
+  it('include true 时可用 auto:/manual: 限定符切片', () => {
+    const album = makeSmartAlbum({
+      query: 'auto:形态:threejs',
+      includeAutoTags: true,
+    });
+    expect(resolveAlbumArtifacts(album, [artifact])).toHaveLength(1);
+
+    const manualOnly = makeSmartAlbum({
+      query: 'manual:形态:threejs',
+      includeAutoTags: true,
+    });
+    expect(resolveAlbumArtifacts(manualOnly, [artifact])).toEqual([]);
+  });
+});

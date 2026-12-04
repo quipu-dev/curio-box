@@ -1,4 +1,5 @@
 import { useToast } from '@/context/ToastContext';
+import { getAutoTags, promoteAutoTag, reconcileManualRemoval } from '@/core/engine/tag-provenance';
 import { downloadBlob } from '@/core/export/album-exporter';
 import { exportWorkspaceAsZip } from '@/core/export/workspace-exporter';
 import { galleryStorage } from '@/core/storage/fs-storage';
@@ -8,6 +9,7 @@ import type {
   AlbumMeta,
   Artifact,
   ArtifactBundleMeta,
+  AutoTagState,
   StorageDriverType,
   UpdateWorkspaceInput,
   WorkspaceMeta,
@@ -177,6 +179,16 @@ export function useWorkspaceSync(activeAlbumId: string | null) {
     return Array.from(set);
   }, [artifacts]);
 
+  const allKnownAutoTags = useMemo(() => {
+    const set = new Set<string>();
+    for (const art of artifacts) {
+      for (const tag of getAutoTags(art.meta)) {
+        if (tag.trim()) set.add(tag.trim());
+      }
+    }
+    return Array.from(set);
+  }, [artifacts]);
+
   const albumViews: Album[] = useMemo(() => {
     return albums.map((meta) => buildAlbumView(meta, artifacts));
   }, [albums, artifacts]);
@@ -188,16 +200,18 @@ export function useWorkspaceSync(activeAlbumId: string | null) {
     name: string;
     tags: string[];
     description?: string;
+    autoTags?: AutoTagState;
   }) => {
     const now = new Date().toISOString();
     const tempArtifactId = `art_${Math.random().toString(16).slice(2, 10)}`;
 
     const optimisticMeta: ArtifactBundleMeta = {
-      schemaVersion: 2,
+      schemaVersion: 3,
       id: tempArtifactId,
       name: data.name,
       filename: data.filename,
       tags: data.tags,
+      ...(data.autoTags ? { autoTags: data.autoTags } : {}),
       description: data.description?.trim() || undefined,
       currentRevision: 1,
       createdAt: now,
@@ -225,7 +239,14 @@ export function useWorkspaceSync(activeAlbumId: string | null) {
 
     // 后台静默并发落盘
     galleryStorage
-      .createArtifact(data.filename, data.content, data.name, data.tags, data.description)
+      .createArtifact(
+        data.filename,
+        data.content,
+        data.name,
+        data.tags,
+        data.description,
+        data.autoTags,
+      )
       .then((persistedArt) => {
         setArtifacts((prev) => prev.map((a) => (a.meta.id === tempArtifactId ? persistedArt : a)));
       })
@@ -242,22 +263,107 @@ export function useWorkspaceSync(activeAlbumId: string | null) {
     );
   };
 
-  const handleUpdateTags = async (filename: string, newTags: string[]) => {
+  /**
+   * 一次性更新手动标签与自动标签层。
+   * 自动层需要感知手动增删：新增手动标签会“提升”同名自动标签，
+   * 删除手动标签会同步忽略对应的自动规则，避免标签删不掉。
+   */
+  const handleUpdateTagLayers = async (
+    filename: string,
+    newTags: string[],
+    explicitAutoTags?: AutoTagState,
+  ) => {
     const prevArtifacts = artifacts;
+    const target = artifacts.find((item) => item.meta.filename === filename);
+    if (!target) return;
+
+    let nextAutoTags = explicitAutoTags ?? target.meta.autoTags;
+    if (!explicitAutoTags) {
+      const removedTags = target.meta.tags.filter(
+        (tag) => !newTags.some((next) => next.toLowerCase() === tag.toLowerCase()),
+      );
+      nextAutoTags = reconcileManualRemoval(target.meta, removedTags);
+      for (const tag of newTags) {
+        const hasAuto = (nextAutoTags?.records ?? []).some(
+          (record) => record.tag.toLowerCase() === tag.toLowerCase(),
+        );
+        if (hasAuto) {
+          nextAutoTags = promoteAutoTag(
+            { ...target.meta, tags: newTags, autoTags: nextAutoTags },
+            tag,
+          ).autoTags;
+        }
+      }
+    }
+
     const now = new Date().toISOString();
     setArtifacts((prev) =>
       prev.map((item) =>
         item.meta.filename === filename
-          ? { ...item, meta: { ...item.meta, tags: newTags, updatedAt: now } }
+          ? {
+              ...item,
+              meta: { ...item.meta, tags: newTags, autoTags: nextAutoTags, updatedAt: now },
+            }
           : item,
       ),
     );
 
     try {
-      await galleryStorage.updateArtifactMeta(filename, { tags: newTags });
+      await galleryStorage.updateArtifactMeta(filename, { tags: newTags, autoTags: nextAutoTags });
     } catch {
       setArtifacts(prevArtifacts);
       toast.error('更新标签失败，已还原');
+    }
+  };
+
+  const handleUpdateAutoTags = async (filename: string, autoTags: AutoTagState | undefined) => {
+    const prevArtifacts = artifacts;
+    const now = new Date().toISOString();
+    setArtifacts((prev) =>
+      prev.map((item) =>
+        item.meta.filename === filename
+          ? { ...item, meta: { ...item.meta, autoTags, updatedAt: now } }
+          : item,
+      ),
+    );
+
+    try {
+      await galleryStorage.updateAutoTags(filename, autoTags);
+    } catch {
+      setArtifacts(prevArtifacts);
+      toast.error('更新自动标签失败，已还原');
+    }
+  };
+
+  const handleBatchUpdateAutoTags = async (
+    updates: Array<{ filename: string; autoTags: AutoTagState | undefined }>,
+  ) => {
+    const prevArtifacts = artifacts;
+    const now = new Date().toISOString();
+    const updateMap = new Map(updates.map((item) => [item.filename, item.autoTags]));
+    setArtifacts((prev) =>
+      prev.map((item) =>
+        updateMap.has(item.meta.filename)
+          ? {
+              ...item,
+              meta: {
+                ...item.meta,
+                autoTags: updateMap.get(item.meta.filename),
+                updatedAt: now,
+              },
+            }
+          : item,
+      ),
+    );
+
+    try {
+      for (const update of updates) {
+        await galleryStorage.updateAutoTags(update.filename, update.autoTags);
+      }
+    } catch {
+      setArtifacts(prevArtifacts);
+      toast.error('批量更新自动标签失败，已还原');
+      throw new Error('批量更新自动标签失败');
     }
   };
 
@@ -358,13 +464,16 @@ export function useWorkspaceSync(activeAlbumId: string | null) {
     activeAlbumArtifacts,
     existingFilenames,
     allKnownTags,
+    allKnownAutoTags,
     albumViews,
     handlePickDirectory,
     handleRequestPendingPermission,
     handleSwitchToOpfsSandbox,
     handleSaveComposerArtifact,
     handleUpdateArtifact,
-    handleUpdateTags,
+    handleUpdateTagLayers,
+    handleUpdateAutoTags,
+    handleBatchUpdateAutoTags,
     handleUpdateRating,
     handleUpdateDescription,
     handleRenameArtifact,

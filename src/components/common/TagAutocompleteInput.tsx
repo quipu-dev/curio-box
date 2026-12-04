@@ -12,7 +12,7 @@ import {
   useListNavigation,
   useRole,
 } from '@floating-ui/react';
-import { ChevronRight, Folder, Hash, Tag as TagIcon } from 'lucide-react';
+import { ChevronRight, Folder, Hash, Sparkles, Tag as TagIcon } from 'lucide-react';
 import type React from 'react';
 import { useCallback, useRef, useState } from 'react';
 
@@ -24,6 +24,10 @@ interface TagAutocompleteInputProps {
   className?: string;
   id?: string;
   allowPredicates?: boolean;
+  /** 是否在检索输入中启用 auto:/manual: 来源限定符补全 */
+  allowSourceQualifiers?: boolean;
+  /** 自动标签池；用于 auto: 限定符与未限定时的合并候选 */
+  autoTags?: string[];
   onKeyDown?: (e: React.KeyboardEvent<HTMLInputElement>) => void;
   onSelectTag?: (tag: string) => void;
 }
@@ -36,6 +40,8 @@ export const TagAutocompleteInput: React.FC<TagAutocompleteInputProps> = ({
   className,
   id,
   allowPredicates = false,
+  allowSourceQualifiers = false,
+  autoTags = [],
   onKeyDown,
   onSelectTag,
 }) => {
@@ -49,13 +55,19 @@ export const TagAutocompleteInput: React.FC<TagAutocompleteInputProps> = ({
   // 计算建议列表
   const updateSuggestions = useCallback(
     (currentVal: string, cursorIndex: number) => {
-      const tokenInfo = TagQueryEngine.extractCursorToken(currentVal, cursorIndex);
-      const list = TagQueryEngine.getSuggestions(allTags, tokenInfo, { allowPredicates });
+      const tokenInfo = TagQueryEngine.extractCursorToken(currentVal, cursorIndex, {
+        allowSourceQualifiers,
+      });
+      const list = TagQueryEngine.getSuggestions(allTags, tokenInfo, {
+        allowPredicates,
+        allowSourceQualifiers,
+        autoTags,
+      });
       setSuggestions(list);
       setActiveIndex(null);
       return list;
     },
-    [allTags, allowPredicates],
+    [allTags, allowPredicates, allowSourceQualifiers, autoTags],
   );
 
   const { refs, floatingStyles, context } = useFloating({
@@ -100,7 +112,9 @@ export const TagAutocompleteInput: React.FC<TagAutocompleteInputProps> = ({
     (item: TagSuggestion) => {
       const input = inputRef.current;
       const cursor = input?.selectionStart ?? value.length;
-      const tokenInfo = TagQueryEngine.extractCursorToken(value, cursor);
+      const tokenInfo = TagQueryEngine.extractCursorToken(value, cursor, {
+        allowSourceQualifiers,
+      });
 
       const before = value.slice(0, tokenInfo.startIndex);
       const after = value.slice(tokenInfo.endIndex);
@@ -123,7 +137,7 @@ export const TagAutocompleteInput: React.FC<TagAutocompleteInputProps> = ({
         }
       });
     },
-    [value, onChange, updateSuggestions],
+    [value, onChange, updateSuggestions, allowSourceQualifiers],
   );
 
   // 统一的确认/选定动作（兼顾单标签选择模式与多词补全模式）
@@ -325,6 +339,8 @@ export const TagAutocompleteInput: React.FC<TagAutocompleteInputProps> = ({
                     <div className="flex items-center gap-2 min-w-0">
                       {item.type === 'namespace' ? (
                         <Folder className="w-3.5 h-3.5 text-status-warn shrink-0" />
+                      ) : item.type === 'qualifier' ? (
+                        <Sparkles className="w-3.5 h-3.5 text-status-info shrink-0" />
                       ) : item.type === 'value' ? (
                         <Hash className="w-3.5 h-3.5 text-status-info shrink-0" />
                       ) : (

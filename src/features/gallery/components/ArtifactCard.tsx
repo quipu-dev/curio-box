@@ -1,4 +1,5 @@
 import { TagQueryEngine } from '@/core/engine/tag-engine';
+import { getEffectiveTags, getTagSource } from '@/core/engine/tag-provenance';
 import { type Artifact, getLastCommitMessage } from '@/types';
 import { Camera, Code2, Play, Star } from 'lucide-react';
 import type React from 'react';
@@ -25,6 +26,7 @@ export const ArtifactCard: React.FC<ArtifactCardProps> = ({
   footerSlot,
 }) => {
   const commitMsg = getLastCommitMessage(artifact.meta);
+  const displayTags = getEffectiveTags(artifact.meta);
   const formattedDate = new Date(
     artifact.meta.updatedAt || artifact.meta.createdAt,
   ).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
@@ -164,30 +166,35 @@ export const ArtifactCard: React.FC<ArtifactCardProps> = ({
 
           {/* 紧凑分类标签组 */}
           <div className="flex flex-wrap items-center gap-1">
-            {artifact.meta.tags.slice(0, 3).map((rawTag) => {
+            {displayTags.slice(0, 3).map((rawTag) => {
               const parsed = TagQueryEngine.parseTag(rawTag);
+              const isAuto = getTagSource(artifact.meta, rawTag) === 'auto';
               const isHighlight =
-                rawTag.includes('精选') || rawTag.includes('webgl') || rawTag.includes('threejs');
+                !isAuto &&
+                (rawTag.includes('精选') || rawTag.includes('webgl') || rawTag.includes('threejs'));
               return (
                 <span
                   key={rawTag}
+                  title={isAuto ? '自动识别标签' : '手动标签'}
                   className={`text-[10px] font-mono px-1.5 py-0.5 rounded border transition-colors ${
-                    isHighlight
-                      ? 'bg-status-info-bg text-status-info border-status-info-border'
-                      : 'bg-surface-subtle text-main border-border'
+                    isAuto
+                      ? 'border-dashed border-border bg-transparent text-muted'
+                      : isHighlight
+                        ? 'bg-status-info-bg text-status-info border-status-info-border'
+                        : 'bg-surface-subtle text-main border-border'
                   }`}
                 >
                   {parsed.namespace && (
                     <span className="text-muted mr-0.5">{parsed.namespace}:</span>
                   )}
-                  <span className="text-main font-medium">{parsed.value}</span>
+                  <span className={`${isAuto ? 'text-muted' : 'text-main'} font-medium`}>
+                    {parsed.value}
+                  </span>
                 </span>
               );
             })}
-            {artifact.meta.tags.length > 3 && (
-              <span className="text-[10px] font-mono text-muted">
-                +{artifact.meta.tags.length - 3}
-              </span>
+            {displayTags.length > 3 && (
+              <span className="text-[10px] font-mono text-muted">+{displayTags.length - 3}</span>
             )}
           </div>
         </div>

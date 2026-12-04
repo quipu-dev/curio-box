@@ -32,11 +32,17 @@
   * 沙箱内联重写 `HTMLCanvasElement.prototype.getContext`，拦截并注入 `preserveDrawingBuffer: true`，**彻底解决 WebGL 截屏时画面全黑的痛点**。
   * 一键提取当前运行画面的无损 `.webp` 快照并持久化为封面。
 
-### 4. 🤖 AI 差量补丁机 (Patch FSM)
+### 4. 🏷️ 自动技术栈标签 (Stack Tagger)
+* **静态识别**：不执行页面，按 CDN URL、裸模块 import 与内联 API 三层证据识别 three.js、Tone.js、KaTeX、Tailwind 等库。
+* **手动/自动分层**：自动标签独立存放，可批量回填、逐条忽略、整段清除，不污染手动标签与 HTML 符印。
+* **来源检索**：`auto:形态:webgl` 只看自动标签，`manual:` 只看手动标签；智能画册可单独选择是否纳入。
+* **可解释**：每枚自动标签都带置信度、命中证据与版本，规则与调研脚本同源。
+
+### 5. 🤖 AI 差量补丁机 (Patch FSM)
 * **大模型友好**：提供开箱即用的上下文提示词（Prompt Context）一键复制。
 * **鲁棒有限状态机**：内置 `DarkroomPatchFSM`，解析 LLM 输出的类 Aider 差量围栏（`act`、`old_doc`、`new_doc`），无需大模型每次全量复写完整源码，极大节约 Token 并杜绝截断。
 
-### 5. ⚡ CDN 静态资源保鲜池 (Asset Cache Engine)
+### 6. ⚡ CDN 静态资源保鲜池 (Asset Cache Engine)
 * **依赖嗅探与离线化**：自动提取工件引用的外部 `<script>`、`<link rel="stylesheet">`、字体与图片。
 * **加载期自包含化**：外链资源在挂载沙箱前统一转为 `data:` URI，实时视图与定格截图来自同一份自包含文档。
 * **Cache Storage 驱动**：支持一键将外部 CDN 持久缓存至本地浏览器缓存，离线环境亦可毫秒级加载。

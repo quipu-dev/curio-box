@@ -4,6 +4,10 @@ export interface TagContext {
   rating?: number;
   currentRevision?: number;
   hasPoster?: boolean;
+  /** 仅手动标签池；用于 manual: 限定符 */
+  manualTags?: string[];
+  /** 仅自动标签池；用于 auto: 限定符 */
+  autoTags?: string[];
 }
 
 export interface CursorTokenInfo {
@@ -11,7 +15,9 @@ export interface CursorTokenInfo {
   startIndex: number;
   endIndex: number;
   prefixModifier: string; // 如 '-' 负向排除符号
-  rawQuery: string; // 剔除修饰符后的查询文本
+  sourcePrefix: string; // 标签来源限定符原文，如 'auto:' / '手动:'
+  sourceQualifier?: 'auto' | 'manual'; // 解析后的来源限定符
+  rawQuery: string; // 剔除修饰符与来源限定符后的查询文本
   namespace?: string;
   value?: string;
   hasColon: boolean;
@@ -19,7 +25,7 @@ export interface CursorTokenInfo {
 }
 
 export interface TagSuggestion {
-  type: 'namespace' | 'full_tag' | 'value' | 'predicate';
+  type: 'namespace' | 'full_tag' | 'value' | 'predicate' | 'qualifier';
   insertText: string;
   displayText: string;
   subText?: string;
@@ -257,7 +263,8 @@ export const TagQueryEngine = {
   },
 
   /**
-   * 核心匹配器：支持 AND、NOT、Glob 通配、多值 OR 与内置属性断言
+   * 核心匹配器：支持 AND、NOT、Glob 通配、多值 OR、内置属性断言
+   * 以及 auto:/manual: 标签来源限定符。
    */
   match(artifactTags: string[], queryString: string, context?: TagContext): boolean {
     const tokens = queryString.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -267,8 +274,20 @@ export const TagQueryEngine = {
 
     for (const rawToken of tokens) {
       const isNegated = rawToken.startsWith('-');
-      const token = isNegated ? rawToken.slice(1) : rawToken;
+      let token = isNegated ? rawToken.slice(1) : rawToken;
       if (!token) continue;
+
+      // 来源限定符：auto:形态:webgl / manual:形态:webgl / 自动: / 手动:
+      let sourcePool: string[] | undefined;
+      const qualifier = token.match(/^(auto|manual|自动|手动):(.+)$/i);
+      if (qualifier) {
+        const source = qualifier[1].toLowerCase();
+        token = qualifier[2];
+        sourcePool =
+          source === 'auto' || source === '自动'
+            ? (context?.autoTags ?? [])
+            : (context?.manualTags ?? artifactTags);
+      }
 
       // 1. 尝试属性谓词
       const propResult = this.evaluatePropertyPredicate(token, context);
@@ -279,7 +298,10 @@ export const TagQueryEngine = {
       }
 
       // 2. 标签与多值联合 (OR / Glob)
-      const hasMatched = this.matchesOrTags(token, artifactTags, tagSet);
+      const pool = sourcePool ?? artifactTags;
+      const poolSet =
+        sourcePool === undefined ? tagSet : new Set(sourcePool.map((t) => t.toLowerCase()));
+      const hasMatched = this.matchesOrTags(token, pool, poolSet);
       if (isNegated ? hasMatched : !hasMatched) {
         return false;
       }
@@ -291,7 +313,11 @@ export const TagQueryEngine = {
   /**
    * 基于当前光标位置分析所在的 Token 词法片段（支持管道符 | 子分段定位）
    */
-  extractCursorToken(fullText: string, cursorIndex: number): CursorTokenInfo {
+  extractCursorToken(
+    fullText: string,
+    cursorIndex: number,
+    options: { allowSourceQualifiers?: boolean } = {},
+  ): CursorTokenInfo {
     const safeCursor = Math.max(0, Math.min(fullText.length, cursorIndex));
     let start = safeCursor;
     while (start > 0 && !/\s/.test(fullText[start - 1])) {
@@ -312,8 +338,21 @@ export const TagQueryEngine = {
       content = content.slice(1);
     }
 
+    // 来源限定符只做词法剥离；光标仍在限定符内部时按普通 token 处理。
+    let sourcePrefix = '';
+    let sourceQualifier: 'auto' | 'manual' | undefined;
+    if (options.allowSourceQualifiers) {
+      const qualifier = content.match(/^(auto|manual|自动|手动):/i);
+      const qualifierEnd = start + prefixModifier.length + (qualifier?.[0].length ?? 0);
+      if (qualifier && safeCursor >= qualifierEnd) {
+        sourcePrefix = qualifier[0];
+        sourceQualifier = /^(auto|自动)$/i.test(qualifier[1]) ? 'auto' : 'manual';
+        content = content.slice(sourcePrefix.length);
+      }
+    }
+
     // 处理管道符 | 分段，计算光标当前所在的子表达式
-    const relCursor = safeCursor - start - prefixModifier.length;
+    const relCursor = Math.max(0, safeCursor - start - prefixModifier.length - sourcePrefix.length);
     const pipeIndex = content.lastIndexOf('|', relCursor - 1);
     const subQuery = pipeIndex !== -1 ? content.slice(pipeIndex + 1, relCursor) : undefined;
 
@@ -326,6 +365,8 @@ export const TagQueryEngine = {
         startIndex: start,
         endIndex: end,
         prefixModifier,
+        sourcePrefix,
+        sourceQualifier,
         rawQuery: content,
         namespace,
         value,
@@ -339,6 +380,8 @@ export const TagQueryEngine = {
       startIndex: start,
       endIndex: end,
       prefixModifier,
+      sourcePrefix,
+      sourceQualifier,
       rawQuery: content,
       hasColon: false,
       subQuery,
@@ -351,13 +394,41 @@ export const TagQueryEngine = {
   getSuggestions(
     allTags: string[],
     tokenInfo: CursorTokenInfo,
-    options?: { allowPredicates?: boolean },
+    options?: {
+      allowPredicates?: boolean;
+      allowSourceQualifiers?: boolean;
+      autoTags?: string[];
+    },
   ): TagSuggestion[] {
     const query = (tokenInfo.subQuery ?? tokenInfo.rawQuery).trim().toLowerCase();
     const suggestions: TagSuggestion[] = [];
+    const insertionPrefix = `${tokenInfo.prefixModifier}${tokenInfo.sourcePrefix}`;
 
-    // 0. 仅在检索模式下（allowPredicates 为 true），且尚未输入命名空间冒号时推荐系统宏属性谓词
-    if (options?.allowPredicates && !tokenInfo.hasColon) {
+    // 0. 检索模式下推荐来源限定符；光标已在限定符内或已进入命名空间时不再推荐。
+    if (options?.allowSourceQualifiers && !tokenInfo.sourceQualifier && !tokenInfo.hasColon) {
+      const qualifiers: TagSuggestion[] = [
+        {
+          type: 'qualifier',
+          insertText: 'auto:',
+          displayText: 'auto:',
+          subText: '只看自动识别标签',
+        },
+        {
+          type: 'qualifier',
+          insertText: 'manual:',
+          displayText: 'manual:',
+          subText: '只看手动标签',
+        },
+      ];
+      for (const qualifier of qualifiers) {
+        if (!query || qualifier.displayText.toLowerCase().startsWith(query)) {
+          suggestions.push(qualifier);
+        }
+      }
+    }
+
+    // 1. 仅在检索模式下，且尚未输入命名空间冒号时推荐系统宏属性谓词
+    if (options?.allowPredicates && !tokenInfo.hasColon && !tokenInfo.sourceQualifier) {
       for (const pred of BUILTIN_PREDICATE_SUGGESTIONS) {
         if (!query || pred.displayText.toLowerCase().includes(query)) {
           suggestions.push(pred);
@@ -365,8 +436,21 @@ export const TagQueryEngine = {
       }
     }
 
-    // 合并内置推荐标签与已有标签池
-    const combinedTags = Array.from(new Set([...DEFAULT_BUILTIN_TAGS, ...allTags]));
+    // 2. 依据来源限定符选择候选池：
+    //    auto: 只看自动标签；manual: 只看手动标签；未限定则合并两者。
+    const manualPool = allTags;
+    const autoPool = options?.autoTags ?? [];
+    const isAutoOnly = tokenInfo.sourceQualifier === 'auto';
+    const pool = isAutoOnly
+      ? autoPool
+      : tokenInfo.sourceQualifier === 'manual'
+        ? manualPool
+        : Array.from(new Set([...manualPool, ...autoPool]));
+
+    // 自动池只推荐真实存在的自动标签；手动/合并池保留内置推荐词。
+    const combinedTags = Array.from(
+      new Set([...(tokenInfo.sourceQualifier ? [] : DEFAULT_BUILTIN_TAGS), ...pool]),
+    );
 
     // 统计标签频次与命名空间结构
     const tagFreqMap = new Map<string, number>();
@@ -376,7 +460,7 @@ export const TagQueryEngine = {
     for (const tag of combinedTags) {
       const lower = tag.trim().toLowerCase();
       if (!lower) continue;
-      const isCustomTag = allTags.some((t) => t.toLowerCase() === lower);
+      const isCustomTag = manualPool.some((t) => t.toLowerCase() === lower);
       tagFreqMap.set(lower, (tagFreqMap.get(lower) || 0) + (isCustomTag ? 1 : 0));
 
       const parsed = this.parseTag(tag);
@@ -391,10 +475,9 @@ export const TagQueryEngine = {
       }
     }
 
-    // 场景 1：已输入命名空间（如 "形态:" 或 "形态:w" 或 "形态:webgl|"）
+    // 场景 A：已输入命名空间（如 "形态:" 或 "形态:w" 或 "形态:webgl|"）
     if (tokenInfo.hasColon && tokenInfo.namespace) {
       const currentNs = tokenInfo.namespace.toLowerCase();
-      // 若处于管道符后，优先使用 subQuery 作为值的过滤词
       const rawValPart =
         tokenInfo.subQuery !== undefined ? tokenInfo.subQuery : tokenInfo.value || '';
       const valQuery = rawValPart.toLowerCase();
@@ -410,7 +493,7 @@ export const TagQueryEngine = {
             const fullTagName = `${tokenInfo.namespace}:${val}`;
             suggestions.push({
               type: 'value',
-              insertText: `${tokenInfo.prefixModifier}${basePrefix}${val}`,
+              insertText: `${insertionPrefix}${basePrefix}${val}`,
               displayText: val,
               subText: `${tokenInfo.namespace}:`,
               count: tagFreqMap.get(fullTagName.toLowerCase()),
@@ -421,23 +504,24 @@ export const TagQueryEngine = {
       return suggestions.slice(0, 10);
     }
 
-    // 场景 2：尚未输入冒号（如 ""、"形"、"webgl"）
+    // 场景 B：尚未输入冒号（如 ""、"形"、"webgl"、"auto:" 之后）
     for (const ns of allNamespaces) {
       if (!query || ns.includes(query)) {
         suggestions.push({
           type: 'namespace',
-          insertText: `${tokenInfo.prefixModifier}${ns}:`,
+          insertText: `${insertionPrefix}${ns}:`,
           displayText: `${ns}:`,
-          subText: '分类前缀',
+          subText: tokenInfo.sourceQualifier ? '来源限定' : '分类前缀',
         });
       }
     }
 
     // 提供完整匹配的标签项（按使用频次排序）
-    const matchedFullTags: { tag: string; count: number }[] = [];
+    const matchedFullTags: { tag: string; count: number; autoOnly: boolean }[] = [];
     for (const [tag, count] of tagFreqMap.entries()) {
       if (!query || tag.includes(query)) {
-        matchedFullTags.push({ tag, count });
+        const autoOnly = !manualPool.some((item) => item.toLowerCase() === tag);
+        matchedFullTags.push({ tag, count, autoOnly });
       }
     }
 
@@ -446,8 +530,9 @@ export const TagQueryEngine = {
     for (const item of matchedFullTags) {
       suggestions.push({
         type: 'full_tag',
-        insertText: `${tokenInfo.prefixModifier}${item.tag}`,
+        insertText: `${insertionPrefix}${item.tag}`,
         displayText: item.tag,
+        subText: item.autoOnly ? '自动' : undefined,
         count: item.count,
       });
     }

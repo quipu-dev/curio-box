@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import {
   DocumentInliner,
+  type InlineReport,
   applyCssUrlMap,
   extractCssUrls,
   getAttribute,
@@ -182,5 +183,58 @@ describe('DocumentInliner.compile', () => {
     expect(result.html).not.toContain('srcset');
     expect(result.html).toContain('src="data:image/png;base64,');
     expect(load).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('进度上报', () => {
+  beforeEach(() => {
+    vi.stubGlobal('FileReader', BlobFileReader);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('解析阶段不宣称总数，内联阶段分母固定且单调推进', async () => {
+    const events: InlineReport[] = [];
+    const html =
+      '<html><head><link rel="stylesheet" href="https://cdn.example/css/main.css"></head>' +
+      '<body><img src="https://cdn.example/logo.png"></body></html>';
+
+    await DocumentInliner.compile(html, {
+      loadAsset: assetLoader({
+        ...{
+          'https://cdn.example/css/main.css': {
+            body: '@font-face{font-family:X;src:url(fonts/x.woff2)} .bg{background:url(bg.png)}',
+            type: 'text/css',
+          },
+          'https://cdn.example/css/fonts/x.woff2': { body: 'FONT', type: 'font/woff2' },
+          'https://cdn.example/css/bg.png': { body: 'PNG', type: 'image/png' },
+        },
+        'https://cdn.example/logo.png': { body: 'PNG', type: 'image/png' },
+      }),
+      onProgress: (report) => events.push(report),
+    });
+
+    expect(events[0].phase).toBe('discover');
+
+    const discover = events.filter((event) => event.phase === 'discover');
+    // 解析阶段依赖总数尚不可知，不能对外宣称分母
+    expect(discover.every((event) => event.total === 0)).toBe(true);
+    expect(discover[discover.length - 1].processed).toBe(4);
+
+    const inline = events.filter((event) => event.phase === 'inline');
+    expect(inline.length).toBeGreaterThan(1);
+    // 进入内联后分母固定，不再「一上来就是 100%」
+    expect(new Set(inline.map((event) => event.total))).toEqual(new Set([4]));
+    expect(inline[0].processed).toBe(0);
+    expect(
+      inline.every((event, index) => index === 0 || event.processed > inline[index - 1].processed),
+    ).toBe(true);
+
+    const premature = inline.slice(0, -1).filter((event) => event.processed >= event.total);
+    expect(premature).toEqual([]);
+    expect(inline[inline.length - 1].processed).toBe(4);
+    expect(inline[inline.length - 1].inlined).toBe(4);
   });
 });

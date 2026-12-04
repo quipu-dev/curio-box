@@ -7,6 +7,7 @@ import {
   getAttribute,
   guessMimeFromUrl,
   isInlinableUrl,
+  pruneFontFaceSources,
   removeAttribute,
   resolveAssetUrl,
   setAttribute,
@@ -99,6 +100,7 @@ describe('标签属性工具', () => {
 describe('DocumentInliner.compile', () => {
   beforeEach(() => {
     vi.stubGlobal('FileReader', BlobFileReader);
+    DocumentInliner.clearCache();
   });
 
   afterEach(() => {
@@ -189,6 +191,7 @@ describe('DocumentInliner.compile', () => {
 describe('进度上报', () => {
   beforeEach(() => {
     vi.stubGlobal('FileReader', BlobFileReader);
+    DocumentInliner.clearCache();
   });
 
   afterEach(() => {
@@ -236,5 +239,92 @@ describe('进度上报', () => {
     expect(premature).toEqual([]);
     expect(inline[inline.length - 1].processed).toBe(4);
     expect(inline[inline.length - 1].inlined).toBe(4);
+  });
+});
+
+describe('字体格式剪枝', () => {
+  it('同一字体面只保留最优格式，并保留 local() 回退', () => {
+    const css =
+      '@font-face{font-family:K;src:local("K"),url(fonts/K.woff2) format("woff2"),url(fonts/K.woff) format("woff"),url(fonts/K.ttf) format("truetype")}';
+    const pruned = pruneFontFaceSources(css);
+
+    expect(pruned).toContain('url(fonts/K.woff2)');
+    expect(pruned).not.toContain('.woff)');
+    expect(pruned).not.toContain('.ttf');
+    expect(pruned).toContain('local("K")');
+  });
+
+  it('缺少 woff2 时降级到 woff；已内联 data URI 的块不动', () => {
+    const css =
+      '@font-face{font-family:K;src:url(fonts/K.woff) format("woff"),url(fonts/K.ttf) format("truetype")}' +
+      '@font-face{font-family:L;src:url(data:font/woff2;base64,AAA) format("woff2"),url(fonts/L.woff) format("woff")}';
+    const pruned = pruneFontFaceSources(css);
+
+    expect(pruned).toContain('url(fonts/K.woff)');
+    expect(pruned).not.toContain('.ttf');
+    expect(pruned).toContain('url(data:font/woff2;base64,AAA)');
+  });
+
+  it('单格式与无 @font-face 的样式表保持原样', () => {
+    const single = '@font-face{font-family:K;src:url(a.woff2) format("woff2")}';
+    expect(pruneFontFaceSources(single)).toBe(single);
+    expect(pruneFontFaceSources('.a{color:red}')).toBe('.a{color:red}');
+  });
+
+  it('编译时只抓取剪枝后的字体，不再拉取 woff/ttf', async () => {
+    const load = assetLoader({
+      'https://cdn.example/a.css': {
+        body: '@font-face{src:url(K.woff2) format("woff2"),url(K.woff) format("woff"),url(K.ttf) format("truetype")}',
+        type: 'text/css',
+      },
+      'https://cdn.example/K.woff2': { body: 'WOFF2', type: 'font/woff2' },
+      'https://cdn.example/K.woff': { body: 'WOFF', type: 'font/woff' },
+      'https://cdn.example/K.ttf': { body: 'TTF', type: 'font/ttf' },
+    });
+
+    const { report } = await DocumentInliner.compile(
+      '<link rel="stylesheet" href="https://cdn.example/a.css">',
+      { loadAsset: load },
+    );
+
+    expect(report.total).toBe(2); // 样式表 + 唯一的字体格式
+    expect(report.inlined).toBe(2);
+    const fetchedFonts = load.mock.calls
+      .map(([url]) => url)
+      .filter((url: string) => url.includes('K.'));
+    expect(fetchedFonts).toEqual(['https://cdn.example/K.woff2']);
+  });
+});
+
+describe('已编译文档缓存', () => {
+  beforeEach(() => {
+    vi.stubGlobal('FileReader', BlobFileReader);
+    DocumentInliner.clearCache();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('同一份源码重复编译不再触网，并立即回到 done 阶段', async () => {
+    const load = assetLoader({
+      'https://cdn.example/logo.png': { body: 'PNG', type: 'image/png' },
+    });
+    const html = '<img src="https://cdn.example/logo.png">';
+
+    const first = await DocumentInliner.compile(html, { loadAsset: load });
+    expect(load).toHaveBeenCalledTimes(1);
+
+    const events: InlineReport[] = [];
+    const second = await DocumentInliner.compile(html, {
+      loadAsset: load,
+      onProgress: (report) => events.push(report),
+    });
+
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(second.html).toBe(first.html);
+    expect(second.report.total).toBe(1);
+    expect(events).toHaveLength(1);
+    expect(events[0].phase).toBe('done');
   });
 });

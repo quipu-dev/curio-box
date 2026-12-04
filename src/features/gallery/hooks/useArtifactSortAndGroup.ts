@@ -1,5 +1,6 @@
 import { useSettings } from '@/context/SettingsContext';
 import { TagQueryEngine } from '@/core/engine/tag-engine';
+import { getAutoTags, getEffectiveTags } from '@/core/engine/tag-provenance';
 import type { Artifact } from '@/types';
 import {
   getArtifactDayKey,
@@ -103,11 +104,16 @@ export function useArtifactSortAndGroup(artifacts: Artifact[], searchQuery: stri
         return false;
       }
 
-      // 标签与高级断言过滤 (支持 Glob、OR 联合与属性断言)
-      const tagMatched = TagQueryEngine.match(item.meta.tags, searchQuery, {
+      // 标签与高级断言过滤 (支持 Glob、OR 联合、属性断言与 auto:/manual: 来源限定符)
+      const effectiveTags = settings.autoTagsInSearch
+        ? getEffectiveTags(item.meta)
+        : item.meta.tags;
+      const tagMatched = TagQueryEngine.match(effectiveTags, searchQuery, {
         rating: item.meta.rating,
         currentRevision: item.meta.currentRevision,
         hasPoster: Boolean(item.posterBlobUrl),
+        manualTags: item.meta.tags,
+        autoTags: getAutoTags(item.meta),
       });
       if (tagMatched) return true;
 
@@ -119,7 +125,14 @@ export function useArtifactSortAndGroup(artifacts: Artifact[], searchQuery: stri
       const descMatched = Boolean(item.meta.description?.toLowerCase().includes(query));
       return nameMatched || descMatched;
     });
-  }, [artifacts, searchQuery, filterNeedsPoster, filterUnclassified, filterHighScore]);
+  }, [
+    artifacts,
+    searchQuery,
+    filterNeedsPoster,
+    filterUnclassified,
+    filterHighScore,
+    settings.autoTagsInSearch,
+  ]);
 
   // 2. 排序运算
   const sortedArtifacts = useMemo(() => {

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { SettingsProvider } from '@/context/SettingsContext';
 import { ToastProvider } from '@/context/ToastContext';
 import { useWorkspaceSync } from '@/features/gallery/hooks/useWorkspaceSync';
 import { makeArtifact } from '@/test/fixtures';
@@ -29,7 +30,11 @@ const initialArtifact = makeArtifact({
 });
 
 function wrapper({ children }: { children: React.ReactNode }) {
-  return <ToastProvider>{children}</ToastProvider>;
+  return (
+    <SettingsProvider>
+      <ToastProvider>{children}</ToastProvider>
+    </SettingsProvider>
+  );
 }
 
 function renderWorkspace() {
@@ -67,7 +72,7 @@ describe('useWorkspaceSync - 乐观更新与失败回滚', () => {
     storage.updateArtifactMeta.mockRejectedValueOnce(new Error('disk full'));
 
     await act(async () => {
-      await result.current.handleUpdateTags('initial.html', ['状态:精选']);
+      await result.current.handleUpdateTagLayers('initial.html', ['状态:精选']);
     });
 
     expect(result.current.artifacts[0].meta.tags).toEqual(['状态:新建']);

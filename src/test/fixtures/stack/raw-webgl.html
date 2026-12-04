@@ -1,0 +1,7 @@
+<!DOCTYPE html><html><body><canvas id="gl"></canvas><script>
+const gl = document.getElementById('gl').getContext('webgl2');
+const vs = `#version 300 es
+in vec2 p; void main(){ gl_Position = vec4(p,0.,1.); }`;
+const fs = `#version 300 es
+precision highp float; out vec4 o; void main(){ o = vec4(1.); }`;
+</script></body></html>

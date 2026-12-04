@@ -57,6 +57,34 @@ describe('TagQueryEngine', () => {
       expect(TagQueryEngine.match(artifactTags, 'has:poster', context)).toBe(true);
       expect(TagQueryEngine.match(artifactTags, '-has:poster', context)).toBe(false);
     });
+
+    it('支持 auto:/manual: 来源限定符', () => {
+      const tags = ['形态:webgl', '形态:threejs'];
+      const provenance = {
+        manualTags: ['形态:webgl'],
+        autoTags: ['形态:threejs'],
+      };
+
+      expect(TagQueryEngine.match(tags, 'auto:形态:threejs', provenance)).toBe(true);
+      expect(TagQueryEngine.match(tags, 'auto:形态:webgl', provenance)).toBe(false);
+      expect(TagQueryEngine.match(tags, 'manual:形态:webgl', provenance)).toBe(true);
+      expect(TagQueryEngine.match(tags, 'manual:形态:threejs', provenance)).toBe(false);
+      expect(TagQueryEngine.match(tags, 'auto:*', provenance)).toBe(true);
+      expect(TagQueryEngine.match(tags, '-auto:*', provenance)).toBe(false);
+      expect(TagQueryEngine.match(['形态:webgl'], '-auto:*', { manualTags: ['形态:webgl'] })).toBe(
+        true,
+      );
+      expect(TagQueryEngine.match(tags, '自动:形态:threejs', provenance)).toBe(true);
+      expect(TagQueryEngine.match(tags, '手动:形态:webgl', provenance)).toBe(true);
+    });
+
+    it('来源限定符可与 OR / Glob 组合', () => {
+      const tags = ['形态:canvas', '形态:webgl'];
+      const provenance = { manualTags: ['形态:canvas'], autoTags: ['形态:webgl'] };
+      expect(TagQueryEngine.match(tags, 'auto:形态:webgl|canvas', provenance)).toBe(true);
+      expect(TagQueryEngine.match(tags, 'manual:形态:webgl|canvas', provenance)).toBe(true);
+      expect(TagQueryEngine.match(tags, 'auto:形态:svg|canvas', provenance)).toBe(false);
+    });
   });
 
   describe('extractCursorToken', () => {
@@ -82,6 +110,84 @@ describe('TagQueryEngine', () => {
       expect(displayTexts).toContain('webgl');
       expect(displayTexts).toContain('canvas');
       expect(displayTexts).not.toContain('流体');
+    });
+
+    it('识别 auto:/manual: 限定符并保留在补全结果里', () => {
+      const autoText = 'auto:形态:th';
+      const autoInfo = TagQueryEngine.extractCursorToken(autoText, autoText.length, {
+        allowSourceQualifiers: true,
+      });
+      expect(autoInfo.sourcePrefix).toBe('auto:');
+      expect(autoInfo.sourceQualifier).toBe('auto');
+      expect(autoInfo.namespace).toBe('形态');
+      expect(autoInfo.value).toBe('th');
+
+      const autoSuggestions = TagQueryEngine.getSuggestions(['形态:webgl'], autoInfo, {
+        allowSourceQualifiers: true,
+        autoTags: ['形态:threejs'],
+      });
+      expect(autoSuggestions.map((item) => item.insertText)).toContain('auto:形态:threejs');
+      expect(autoSuggestions.map((item) => item.insertText)).not.toContain('auto:形态:webgl');
+
+      const manualText = 'manual:形态:';
+      const manualInfo = TagQueryEngine.extractCursorToken(manualText, manualText.length, {
+        allowSourceQualifiers: true,
+      });
+      const manualSuggestions = TagQueryEngine.getSuggestions(['形态:webgl'], manualInfo, {
+        allowSourceQualifiers: true,
+        autoTags: ['形态:threejs'],
+      });
+      expect(manualSuggestions.map((item) => item.insertText)).toContain('manual:形态:webgl');
+      expect(manualSuggestions.map((item) => item.insertText)).not.toContain('manual:形态:threejs');
+    });
+
+    it('限定符冒号后继续补全命名空间，并支持负向前缀', () => {
+      const info = TagQueryEngine.extractCursorToken('auto:', 5, {
+        allowSourceQualifiers: true,
+      });
+      expect(
+        TagQueryEngine.getSuggestions(['形态:webgl'], info, {
+          allowSourceQualifiers: true,
+          autoTags: ['形态:threejs'],
+        }).map((item) => item.insertText),
+      ).toContain('auto:形态:');
+
+      const negated = TagQueryEngine.extractCursorToken('-auto:形态:', 11, {
+        allowSourceQualifiers: true,
+      });
+      expect(
+        TagQueryEngine.getSuggestions(['形态:webgl'], negated, {
+          allowSourceQualifiers: true,
+          autoTags: ['形态:threejs'],
+        }).map((item) => item.insertText),
+      ).toContain('-auto:形态:threejs');
+    });
+
+    it('未限定来源时合并手动与自动候选，并给出 auto:/manual: 入口', () => {
+      const info = TagQueryEngine.extractCursorToken('形态:', 3, {
+        allowSourceQualifiers: true,
+      });
+      const merged = TagQueryEngine.getSuggestions([], info, {
+        autoTags: ['形态:threejs'],
+        allowSourceQualifiers: true,
+      });
+      expect(merged.map((item) => item.insertText)).toContain('形态:threejs');
+
+      const empty = TagQueryEngine.extractCursorToken('', 0, { allowSourceQualifiers: true });
+      const qualifiers = TagQueryEngine.getSuggestions([], empty, {
+        allowSourceQualifiers: true,
+      }).map((item) => item.insertText);
+      expect(qualifiers).toContain('auto:');
+      expect(qualifiers).toContain('manual:');
+    });
+
+    it('非检索输入不启用限定符，避免把 auto: 当普通标签候选', () => {
+      const info = TagQueryEngine.extractCursorToken('auto:', 5);
+      expect(info.sourcePrefix).toBe('');
+      expect(info.namespace).toBe('auto');
+      expect(TagQueryEngine.getSuggestions([], info).map((item) => item.insertText)).not.toContain(
+        'auto:形态:',
+      );
     });
   });
 });

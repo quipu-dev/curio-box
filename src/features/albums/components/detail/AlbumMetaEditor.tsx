@@ -7,6 +7,7 @@ import { useState } from 'react';
 interface AlbumMetaEditorProps {
   album: AlbumMeta;
   allTags: string[];
+  autoTags?: string[];
   isEditing: boolean;
   onStartEdit: () => void;
   onCancelEdit: () => void;
@@ -16,6 +17,7 @@ interface AlbumMetaEditorProps {
 export const AlbumMetaEditor: React.FC<AlbumMetaEditorProps> = ({
   album,
   allTags,
+  autoTags = [],
   isEditing,
   onStartEdit,
   onCancelEdit,
@@ -28,6 +30,9 @@ export const AlbumMetaEditor: React.FC<AlbumMetaEditorProps> = ({
   const [editSortBy, setEditSortBy] = useState<AlbumSortOption>(
     album.type === 'smart' ? album.sortBy || 'rating-desc' : 'rating-desc',
   );
+  const [editIncludeAutoTags, setEditIncludeAutoTags] = useState<boolean>(
+    album.type === 'smart' ? (album.includeAutoTags ?? false) : false,
+  );
   const [isSaving, setIsSaving] = useState(false);
 
   const handleStart = () => {
@@ -37,6 +42,7 @@ export const AlbumMetaEditor: React.FC<AlbumMetaEditorProps> = ({
     if (album.type === 'smart') {
       setEditQuery(album.query);
       setEditSortBy(album.sortBy || 'rating-desc');
+      setEditIncludeAutoTags(album.includeAutoTags ?? false);
     }
     onStartEdit();
   };
@@ -63,6 +69,7 @@ export const AlbumMetaEditor: React.FC<AlbumMetaEditorProps> = ({
           rating: editRating,
           query: editQuery.trim(),
           sortBy: editSortBy,
+          includeAutoTags: editIncludeAutoTags,
         };
       }
       await onSave(updated);
@@ -120,9 +127,24 @@ export const AlbumMetaEditor: React.FC<AlbumMetaEditorProps> = ({
                 value={editQuery}
                 onChange={setEditQuery}
                 allTags={allTags}
+                autoTags={autoTags}
+                allowSourceQualifiers={true}
                 className="w-full bg-surface border border-border px-2 py-1 rounded text-xs text-main outline-none focus:border-sky-400"
               />
             </div>
+
+            <label className="md:col-span-2 flex items-center gap-2 text-[11px] text-muted cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={editIncludeAutoTags}
+                onChange={(e) => setEditIncludeAutoTags(e.target.checked)}
+                className="accent-sky-500"
+              />
+              <span>纳入自动技术栈标签</span>
+              <span className="text-[10px] text-muted opacity-70">
+                （旧画册默认关闭，保持既有成员不变）
+              </span>
+            </label>
 
             <div className="flex flex-col gap-1">
               <label
@@ -222,7 +244,7 @@ export const AlbumMetaEditor: React.FC<AlbumMetaEditorProps> = ({
           {album.description}
         </p>
       ) : (
-        <div className="text-xs text-muted/60 italic font-sans">
+        <div className="text-xs text-muted opacity-60 italic font-sans">
           暂无策展导言，点击编辑图标添加说明...
         </div>
       )}

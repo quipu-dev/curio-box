@@ -1,10 +1,21 @@
+import { AutoTagChip } from '@/components/common/AutoTagChip';
 import { TagAutocompleteInput } from '@/components/common/TagAutocompleteInput';
 import { useToast } from '@/context/ToastContext';
 import { MetaSealEngine } from '@/core/engine/meta-seal';
+import { RULE_SET_VERSION } from '@/core/engine/stack-rules';
+import { type StackTagHit, analyseHtml, hashSource } from '@/core/engine/stack-tagger';
 import { TagQueryEngine } from '@/core/engine/tag-engine';
+import {
+  clearAutoTags,
+  dismissAutoTag,
+  getAutoTagRecords,
+  mergeAutoTags,
+  promoteAutoTag,
+  restoreAutoTags,
+} from '@/core/engine/tag-provenance';
 import { TitleSanitizerEngine } from '@/core/engine/title-sanitizer';
 import { galleryStorage } from '@/core/storage/fs-storage';
-import type { Artifact, CommitLogEntry } from '@/types';
+import type { Artifact, AutoTagState, CommitLogEntry } from '@/types';
 import {
   Check,
   ChevronLeft,
@@ -14,6 +25,7 @@ import {
   Download,
   Loader2,
   Play,
+  Sparkles,
   Star,
   Trash2,
   X,
@@ -26,7 +38,11 @@ interface ArtifactInspectorDrawerProps {
   onClose: () => void;
   onOpenStage: (artifact: Artifact) => void;
   onOpenStudio: (artifact: Artifact) => void;
-  onUpdateTags: (filename: string, newTags: string[]) => Promise<void>;
+  onUpdateTagLayers: (
+    filename: string,
+    tags: string[],
+    autoTags: AutoTagState | undefined,
+  ) => Promise<void>;
   onUpdateRating: (filename: string, newRating: number) => Promise<void>;
   onUpdateDescription: (filename: string, newDescription: string) => Promise<void>;
   onRename: (oldFilename: string, newFilename: string, newName: string) => Promise<void>;
@@ -44,7 +60,7 @@ export const ArtifactInspectorDrawer: React.FC<ArtifactInspectorDrawerProps> = (
   onClose,
   onOpenStage,
   onOpenStudio,
-  onUpdateTags,
+  onUpdateTagLayers,
   onUpdateRating,
   onUpdateDescription,
   onRename,
@@ -62,6 +78,11 @@ export const ArtifactInspectorDrawer: React.FC<ArtifactInspectorDrawerProps> = (
   const [nameValue, setNameValue] = useState(artifact.meta.name);
   const [descValue, setDescValue] = useState(artifact.meta.description || '');
   const [isRenaming, setIsRenaming] = useState(false);
+  const [autoSuggestions, setAutoSuggestions] = useState<StackTagHit[] | null>(null);
+  const [selectedRuleIds, setSelectedRuleIds] = useState<Set<string>>(new Set());
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const autoRecords = getAutoTagRecords(artifact.meta);
+  const dismissedCount = artifact.meta.autoTags?.dismissed.length ?? 0;
   const [sourceCode, setSourceCode] = useState<string>(artifact.sourceCode || '');
   const [historyLedger, setHistoryLedger] = useState<CommitLogEntry[]>([]);
 
@@ -164,7 +185,7 @@ export const ArtifactInspectorDrawer: React.FC<ArtifactInspectorDrawerProps> = (
     if (addedList.length > 0) {
       const nextTags = Array.from(existingSet);
       setNewTagInput('');
-      await onUpdateTags(artifact.meta.filename, nextTags);
+      await onUpdateTagLayers(artifact.meta.filename, nextTags, undefined);
       toast.success(
         addedList.length === 1
           ? `已添加标签: ${addedList[0]}`
@@ -179,7 +200,105 @@ export const ArtifactInspectorDrawer: React.FC<ArtifactInspectorDrawerProps> = (
   // 删除单个标签
   const handleRemoveTag = async (targetTag: string) => {
     const nextTags = artifact.meta.tags.filter((t) => t !== targetTag);
-    await onUpdateTags(artifact.meta.filename, nextTags);
+    await onUpdateTagLayers(artifact.meta.filename, nextTags, undefined);
+  };
+
+  // 自动标签：识别、应用、忽略、提升、清除、恢复
+  const runAutoAnalysis = () => {
+    if (!sourceCode.trim()) {
+      toast.warn('源码尚未载入完成，请稍候');
+      return;
+    }
+    setIsAnalyzing(true);
+    try {
+      const analysis = analyseHtml(sourceCode);
+      const dismissed = new Set(artifact.meta.autoTags?.dismissed ?? []);
+      const visibleHits = analysis.hits.filter((hit) => !dismissed.has(hit.ruleId));
+      setAutoSuggestions(visibleHits);
+      setSelectedRuleIds(
+        new Set(visibleHits.filter((hit) => hit.defaultSelected).map((hit) => hit.ruleId)),
+      );
+    } finally {
+      setIsAnalyzing(false);
+    }
+  };
+
+  const toggleSuggestion = (ruleId: string) => {
+    setSelectedRuleIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(ruleId)) next.delete(ruleId);
+      else next.add(ruleId);
+      return next;
+    });
+  };
+
+  const handleApplyAutoSuggestions = async () => {
+    if (!autoSuggestions) return;
+    const selected = autoSuggestions.filter((hit) => selectedRuleIds.has(hit.ruleId));
+    const selectedTags = new Set(selected.map((hit) => hit.tag));
+
+    // 用户取消勾选的既有自动标签应被忽略，否则下一次重扫会把它加回来。
+    let baseMeta = artifact.meta;
+    const dropped = getAutoTagRecords(artifact.meta).filter(
+      (record) => !selectedTags.has(record.tag),
+    );
+    if (dropped.length > 0) {
+      let dismissedState = artifact.meta.autoTags;
+      for (const record of dropped) {
+        dismissedState = dismissAutoTag(
+          { ...artifact.meta, autoTags: dismissedState },
+          record.ruleId,
+        );
+      }
+      baseMeta = { ...artifact.meta, autoTags: dismissedState };
+    }
+
+    const next = mergeAutoTags(baseMeta, selected, {
+      contentHash: hashSource(sourceCode),
+      ruleSetVersion: RULE_SET_VERSION,
+    });
+    await onUpdateTagLayers(artifact.meta.filename, artifact.meta.tags, next);
+    setAutoSuggestions(null);
+    toast.success(
+      selected.length > 0 ? `已应用 ${selected.length} 个自动标签` : '自动标签已按选择清空',
+    );
+  };
+
+  const handleDismissAutoTag = async (ruleId: string, tag: string) => {
+    const next = dismissAutoTag(artifact.meta, ruleId);
+    await onUpdateTagLayers(artifact.meta.filename, artifact.meta.tags, next);
+    setAutoSuggestions((prev) => prev?.filter((hit) => hit.ruleId !== ruleId) ?? null);
+    toast.success(`已移除并忽略自动标签: ${tag}`);
+  };
+
+  const handlePromoteAutoTag = async (tag: string) => {
+    const promoted = promoteAutoTag(artifact.meta, tag);
+    await onUpdateTagLayers(artifact.meta.filename, promoted.tags, promoted.autoTags);
+    toast.success(`已转为手动标签: ${tag}`);
+  };
+
+  const handleClearAutoTags = async () => {
+    const next = clearAutoTags(artifact.meta);
+    await onUpdateTagLayers(artifact.meta.filename, artifact.meta.tags, next);
+    setAutoSuggestions(null);
+    toast.success('已清除全部自动标签，并忽略对应规则');
+  };
+
+  const handleRestoreAutoTags = async () => {
+    if (!sourceCode.trim()) {
+      toast.warn('源码尚未载入完成，请稍候');
+      return;
+    }
+    const restored = restoreAutoTags(artifact.meta);
+    const analysis = analyseHtml(sourceCode);
+    const next = mergeAutoTags(
+      { ...artifact.meta, autoTags: restored },
+      analysis.hits.filter((hit) => hit.defaultSelected),
+      { contentHash: hashSource(sourceCode), ruleSetVersion: RULE_SET_VERSION },
+    );
+    await onUpdateTagLayers(artifact.meta.filename, artifact.meta.tags, next);
+    setAutoSuggestions(null);
+    toast.success('已恢复自动识别');
   };
 
   // 复制完整源码
@@ -344,7 +463,7 @@ export const ArtifactInspectorDrawer: React.FC<ArtifactInspectorDrawerProps> = (
                       className={`w-4 h-4 transition-colors ${
                         star <= (artifact.meta.rating || 0)
                           ? 'fill-amber-400 text-amber-400'
-                          : 'text-muted/40 hover:text-amber-400'
+                          : 'text-muted opacity-40 hover:text-amber-400'
                       }`}
                     />
                   </button>
@@ -377,7 +496,7 @@ export const ArtifactInspectorDrawer: React.FC<ArtifactInspectorDrawerProps> = (
         <div className="bg-surface-subtle p-3.5 rounded-xl border border-border flex flex-col gap-3">
           <div className="flex items-center justify-between text-[10px] text-muted uppercase tracking-wider">
             <span>体系化标签 (Tags)</span>
-            <span className="text-muted">{artifact.meta.tags.length} 个已附加</span>
+            <span className="text-muted">{artifact.meta.tags.length} 个手动标签</span>
           </div>
 
           <div className="flex flex-wrap gap-1.5 min-h-[26px]">
@@ -401,6 +520,9 @@ export const ArtifactInspectorDrawer: React.FC<ArtifactInspectorDrawerProps> = (
                 </span>
               );
             })}
+            {artifact.meta.tags.length === 0 && (
+              <span className="text-[10px] text-muted opacity-70">暂无手动标签</span>
+            )}
           </div>
 
           <TagAutocompleteInput
@@ -411,6 +533,130 @@ export const ArtifactInspectorDrawer: React.FC<ArtifactInspectorDrawerProps> = (
             placeholder="+ 添加标签 (选择或回车直接保存)"
             className="w-full bg-background border border-border px-3 py-1.5 rounded-lg text-xs text-main placeholder:text-muted outline-none focus:border-status-info font-mono"
           />
+
+          {/* 自动识别层：与手动标签分区展示，虚线 + 徽标，不用前缀污染标签串 */}
+          <div className="pt-2 border-t border-dashed border-border flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2 text-[10px] text-muted uppercase tracking-wider">
+              <span className="flex items-center gap-1">
+                <Sparkles className="w-3 h-3 text-status-info opacity-80" />
+                <span>自动识别</span>
+                <span className="text-muted opacity-70 normal-case">
+                  {autoRecords.length} 项{dismissedCount > 0 ? ` · 已忽略 ${dismissedCount}` : ''}
+                </span>
+              </span>
+              <div className="flex items-center gap-1.5 normal-case">
+                <button
+                  type="button"
+                  onClick={runAutoAnalysis}
+                  disabled={isAnalyzing}
+                  className="px-2 py-0.5 rounded border border-border bg-surface hover:bg-surface-elevated text-[10px] text-muted hover:text-main transition-colors disabled:opacity-50"
+                  title="静态解析当前源码，给出技术栈建议"
+                >
+                  {isAnalyzing ? '识别中...' : autoRecords.length > 0 ? '重新识别' : '识别技术栈'}
+                </button>
+                {autoRecords.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleClearAutoTags}
+                    className="px-2 py-0.5 rounded border border-border bg-surface hover:bg-status-error-bg text-[10px] text-muted hover:text-status-error transition-colors"
+                    title="清除全部自动标签，并忽略对应规则"
+                  >
+                    全部清除
+                  </button>
+                )}
+                {dismissedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleRestoreAutoTags}
+                    className="px-2 py-0.5 rounded border border-border bg-surface hover:bg-surface-elevated text-[10px] text-muted hover:text-main transition-colors"
+                    title="清空忽略记录并重新识别"
+                  >
+                    恢复 ({dismissedCount})
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5 min-h-[22px]">
+              {autoRecords.map((record) => (
+                <AutoTagChip
+                  key={record.ruleId}
+                  record={record}
+                  onPromote={() => handlePromoteAutoTag(record.tag)}
+                  onRemove={() => handleDismissAutoTag(record.ruleId, record.tag)}
+                />
+              ))}
+              {autoRecords.length === 0 && (
+                <span className="text-[10px] text-muted opacity-70">
+                  暂无自动标签；点击「识别技术栈」从源码静态推断。
+                </span>
+              )}
+            </div>
+
+            {autoSuggestions && (
+              <div className="rounded-lg border border-border bg-background p-2.5 flex flex-col gap-2">
+                <div className="flex items-center justify-between text-[10px] text-muted">
+                  <span>识别到 {autoSuggestions.length} 项；未勾选的低置信度项不会落盘</span>
+                  <button
+                    type="button"
+                    onClick={() => setAutoSuggestions(null)}
+                    className="text-muted hover:text-main"
+                    title="关闭建议"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+                <div className="max-h-52 overflow-y-auto flex flex-col gap-1">
+                  {autoSuggestions.map((hit) => {
+                    const checked = selectedRuleIds.has(hit.ruleId);
+                    return (
+                      <label
+                        key={hit.ruleId}
+                        className="flex items-center gap-2 px-2 py-1 rounded hover:bg-surface-subtle cursor-pointer text-[11px]"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleSuggestion(hit.ruleId)}
+                          className="accent-sky-500"
+                        />
+                        <span className="text-main">{hit.label}</span>
+                        <span className="text-muted font-mono text-[10px]">{hit.tag}</span>
+                        {hit.version && (
+                          <span className="text-muted opacity-70 font-mono text-[10px]">
+                            {hit.version}
+                          </span>
+                        )}
+                        <span className="ml-auto text-[9px] uppercase tracking-wide text-muted opacity-70">
+                          {hit.confidence}
+                          {!hit.defaultSelected ? ' · 需确认' : ''}
+                        </span>
+                      </label>
+                    );
+                  })}
+                  {autoSuggestions.length === 0 && (
+                    <span className="text-[10px] text-muted">未识别到技术栈标签。</span>
+                  )}
+                </div>
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAutoSuggestions(null)}
+                    className="px-2.5 py-1 rounded text-[10px] text-muted hover:text-main"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleApplyAutoSuggestions}
+                    className="px-2.5 py-1 rounded bg-main text-surface text-[10px] font-semibold hover:opacity-90"
+                  >
+                    应用选中 ({selectedRuleIds.size})
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* 极简高频动作带 */}

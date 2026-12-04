@@ -7,6 +7,7 @@ import { useState } from 'react';
 interface AlbumComposerModalProps {
   artifacts: Artifact[];
   allTags?: string[];
+  autoTags?: string[];
   onClose: () => void;
   onSave: (albumData: CreateAlbumInput) => Promise<void>;
 }
@@ -14,6 +15,7 @@ interface AlbumComposerModalProps {
 export const AlbumComposerModal: React.FC<AlbumComposerModalProps> = ({
   artifacts,
   allTags = [],
+  autoTags = [],
   onClose,
   onSave,
 }) => {
@@ -23,6 +25,7 @@ export const AlbumComposerModal: React.FC<AlbumComposerModalProps> = ({
   const [rating, setRating] = useState(5);
   const [query, setQuery] = useState('形态:webgl 物理:流体');
   const [sortBy, setSortBy] = useState<AlbumSortOption>('rating-desc');
+  const [includeAutoTags, setIncludeAutoTags] = useState(true);
   const [selectedArtifactIds, setSelectedArtifactIds] = useState<string[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -60,6 +63,7 @@ export const AlbumComposerModal: React.FC<AlbumComposerModalProps> = ({
           rating,
           query: query.trim(),
           sortBy,
+          includeAutoTags,
         });
       }
       onClose();
@@ -262,10 +266,25 @@ export const AlbumComposerModal: React.FC<AlbumComposerModalProps> = ({
                   value={query}
                   onChange={setQuery}
                   allTags={allTags}
-                  placeholder="例如：形态:webgl 物理:流体 -状态:废弃"
+                  autoTags={autoTags}
+                  allowSourceQualifiers={true}
+                  placeholder="例如：形态:webgl auto:形态:threejs 物理:流体"
                   className="w-full bg-surface border border-border px-2.5 py-1.5 rounded text-xs text-main outline-none focus:border-sky-400"
                 />
               </div>
+
+              <label className="flex items-center gap-2 text-[11px] text-muted cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={includeAutoTags}
+                  onChange={(e) => setIncludeAutoTags(e.target.checked)}
+                  className="accent-sky-500"
+                />
+                <span>纳入自动技术栈标签</span>
+                <span className="text-[10px] text-muted opacity-70">
+                  （关闭后成员只由手动标签决定）
+                </span>
+              </label>
 
               <div className="flex items-center justify-between">
                 <span className="text-[10px] uppercase text-muted tracking-wider">智能排序</span>

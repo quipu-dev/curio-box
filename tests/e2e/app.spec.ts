@@ -206,3 +206,126 @@ E2E 只改描述，不碰源码
     expect(paths.some((path) => path.endsWith('/artifacts/E2E 画册工件.html'))).toBe(true);
   });
 });
+
+test.describe('自动技术栈标签', () => {
+  test('检视器识别：写入独立自动层，不污染 HTML 符印，且可整段清除', async ({ page }) => {
+    await page.goto('/');
+    const html = `<!DOCTYPE html>
+<html><head><title>自动打标 E2E</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head><body>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>const scene = new THREE.Scene();</script>
+</body></html>`;
+    const filename = 'auto-tag-e2e.html';
+    await writeOpfsFile(page, filename, html);
+    await page.reload();
+
+    await expect(artifactCard(page, filename)).toBeVisible();
+    await openInspector(page, filename);
+    const drawer = page.locator('aside[aria-label="工件档案信息栏"]');
+
+    // 等待抽屉按需载入源码后再触发静态识别
+    await page.waitForTimeout(400);
+    await drawer.getByRole('button', { name: '识别技术栈' }).click();
+    await expect(drawer.getByText('识别到 2 项')).toBeVisible();
+    await drawer.getByRole('button', { name: /应用选中/ }).click();
+
+    await expect(drawer.getByText('threejs', { exact: true })).toBeVisible();
+    await expect(drawer.getByText('tailwind', { exact: true })).toBeVisible();
+
+    // 自动标签不写入根 HTML 的符印
+    const rootHtml = await readOpfsFile(page, filename);
+    expect(rootHtml).toContain('<!--@curio');
+    expect(rootHtml).not.toContain('autoTags');
+
+    const metaJson = await page.evaluate(async (name) => {
+      const root = await (
+        navigator as unknown as { storage: StorageManager }
+      ).storage.getDirectory();
+      const gallery = await root.getDirectoryHandle('.gallery');
+      const artifacts = await gallery.getDirectoryHandle('artifacts');
+      for await (const entry of (
+        artifacts as unknown as {
+          values: () => AsyncIterable<FileSystemDirectoryHandle>;
+        }
+      ).values()) {
+        if (entry.kind !== 'directory') continue;
+        const handle = await artifacts
+          .getDirectoryHandle(entry.name)
+          .then((dir) => dir.getFileHandle('meta.json'));
+        const text = await (await handle.getFile()).text();
+        const parsed = JSON.parse(text);
+        if (parsed.filename === name) return text;
+      }
+      return '';
+    }, filename);
+    const meta = JSON.parse(metaJson);
+    expect(meta.schemaVersion).toBe(3);
+    expect(meta.autoTags.records.map((record: { tag: string }) => record.tag)).toEqual(
+      expect.arrayContaining(['形态:threejs', '形态:tailwind']),
+    );
+
+    // 检索补全：输入 auto: 后只推荐自动标签，并保留限定符前缀
+    const search = page.locator('#global-search-input');
+    await search.fill('au');
+    await expect(page.getByRole('listbox').getByText('auto:', { exact: true })).toBeVisible();
+    await search.fill('auto:形态:');
+    const qualifierList = page.getByRole('listbox');
+    await expect(qualifierList.getByText('threejs', { exact: true })).toBeVisible();
+    await qualifierList.getByText('threejs', { exact: true }).click();
+    await expect(search).toHaveValue(/auto:形态:threejs/);
+    await expect(artifactCard(page, filename)).toBeVisible();
+    await search.fill('');
+
+    await drawer.getByRole('button', { name: '全部清除' }).click();
+    await expect(drawer.getByText(/暂无自动标签/)).toBeVisible();
+    await expect(drawer.getByRole('button', { name: /恢复 \(2\)/ })).toBeVisible();
+  });
+});
+
+test('批量回填：先预览再应用，并支持撤销', async ({ page }) => {
+  await page.goto('/');
+  const filename = 'batch-auto-tag-e2e.html';
+  const html = `<!DOCTYPE html><html><head><title>批量打标</title></head><body>
+<script src="https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js" type="module"></script>
+<script type="module">import * as THREE from 'three'; new THREE.Scene();</script>
+</body></html>`;
+  await writeOpfsFile(page, filename, html);
+  await page.reload();
+  await expect(artifactCard(page, filename)).toBeVisible();
+
+  await page.getByRole('button', { name: '自动识别', exact: true }).click();
+  await expect(page.getByText('批量自动识别技术栈')).toBeVisible();
+  await expect(page.getByRole('button', { name: /应用选中 \(1\)/ })).toBeEnabled();
+  await page.getByRole('button', { name: /应用选中 \(1\)/ }).click();
+  await expect(page.getByRole('button', { name: '撤销本次应用' })).toBeVisible();
+
+  const readMeta = async () =>
+    page.evaluate(async (name) => {
+      const root = await (
+        navigator as unknown as { storage: StorageManager }
+      ).storage.getDirectory();
+      const gallery = await root.getDirectoryHandle('.gallery');
+      const artifacts = await gallery.getDirectoryHandle('artifacts');
+      for await (const entry of (
+        artifacts as unknown as {
+          values: () => AsyncIterable<FileSystemDirectoryHandle>;
+        }
+      ).values()) {
+        if (entry.kind !== 'directory') continue;
+        const dir = await artifacts.getDirectoryHandle(entry.name);
+        const handle = await dir.getFileHandle('meta.json');
+        const parsed = JSON.parse(await (await handle.getFile()).text());
+        if (parsed.filename === name) return parsed;
+      }
+      return null;
+    }, filename);
+
+  await expect
+    .poll(async () => (await readMeta())?.autoTags?.records?.length ?? 0)
+    .toBeGreaterThan(0);
+
+  await page.getByRole('button', { name: '撤销本次应用' }).click();
+  await expect.poll(async () => (await readMeta())?.autoTags?.records?.length ?? 0).toBe(0);
+});

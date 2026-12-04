@@ -1,12 +1,22 @@
 import { TagQueryEngine } from '@/core/engine/tag-engine';
+import { getAutoTags, getEffectiveTags } from '@/core/engine/tag-provenance';
 import type { Album, AlbumMeta, AlbumSortOption, Artifact } from '@/types';
+
+export interface AlbumResolveOptions {
+  /** 画册未显式声明 includeAutoTags 时的默认值（兼容旧画册：默认 false）。 */
+  defaultIncludeAutoTags?: boolean;
+}
 
 /**
  * 依据画册定义与工件库解析其所属工件列表
  * - 手工画册 (manual)：严格按 items 中的 artifactId 有序排列，自动剔除已被物理删除的失效工件
  * - 智能画册 (smart)：利用 TagQueryEngine 进行动态标签表达式匹配，并按指定规则排序
  */
-export function resolveAlbumArtifacts(album: AlbumMeta, allArtifacts: Artifact[]): Artifact[] {
+export function resolveAlbumArtifacts(
+  album: AlbumMeta,
+  allArtifacts: Artifact[],
+  options: AlbumResolveOptions = {},
+): Artifact[] {
   if (album.type === 'manual') {
     const artifactMap = new Map<string, Artifact>();
     for (const art of allArtifacts) {
@@ -23,12 +33,16 @@ export function resolveAlbumArtifacts(album: AlbumMeta, allArtifacts: Artifact[]
     return resolved;
   }
 
-  // 智能画册基于 Tag Query 进行过滤 (支持 Glob、OR 联合与属性断言)
+  // 智能画册基于 Tag Query 进行过滤 (支持 Glob、OR 联合、属性断言与来源限定符)
+  const includeAutoTags = album.includeAutoTags ?? options.defaultIncludeAutoTags ?? false;
   const matched = allArtifacts.filter((item) => {
-    return TagQueryEngine.match(item.meta.tags, album.query || '', {
+    const effectiveTags = includeAutoTags ? getEffectiveTags(item.meta) : item.meta.tags;
+    return TagQueryEngine.match(effectiveTags, album.query || '', {
       rating: item.meta.rating,
       currentRevision: item.meta.currentRevision,
       hasPoster: Boolean(item.posterBlobUrl),
+      manualTags: item.meta.tags,
+      autoTags: getAutoTags(item.meta),
     });
   });
 
@@ -109,8 +123,12 @@ export function resolveAlbumCover(
 /**
  * 计算单个画册的综合包装视图对象
  */
-export function buildAlbumView(album: AlbumMeta, allArtifacts: Artifact[]): Album {
-  const resolved = resolveAlbumArtifacts(album, allArtifacts);
+export function buildAlbumView(
+  album: AlbumMeta,
+  allArtifacts: Artifact[],
+  options: AlbumResolveOptions = {},
+): Album {
+  const resolved = resolveAlbumArtifacts(album, allArtifacts, options);
   const coverBlobUrl = resolveAlbumCover(album, resolved);
   return {
     meta: album,

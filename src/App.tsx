@@ -9,6 +9,7 @@ import { AlbumDetailView } from '@/features/albums/components/AlbumDetailView';
 import { AlbumsView } from '@/features/albums/components/AlbumsView';
 import { ArtifactCard } from '@/features/gallery/components/ArtifactCard';
 import { ArtifactComposerModal } from '@/features/gallery/components/ArtifactComposerModal';
+import { AutoTagBatchModal } from '@/features/gallery/components/AutoTagBatchModal';
 import { GallerySortBar } from '@/features/gallery/components/GallerySortBar';
 import { useArtifactSortAndGroup } from '@/features/gallery/hooks/useArtifactSortAndGroup';
 import { useGlobalDropZone } from '@/features/gallery/hooks/useGlobalDropZone';
@@ -27,6 +28,7 @@ function MainApp() {
   const [composerInitialCode, setComposerInitialCode] = useState<string | null>(null);
   const [isAlbumComposerOpen, setIsAlbumComposerOpen] = useState<boolean>(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+  const [isAutoTagBatchOpen, setIsAutoTagBatchOpen] = useState<boolean>(false);
 
   const {
     currentRoute,
@@ -52,13 +54,15 @@ function MainApp() {
     activeAlbumArtifacts,
     existingFilenames,
     allKnownTags,
+    allKnownAutoTags,
     albumViews,
     workspaceMeta,
     handlePickDirectory,
     handleRequestPendingPermission,
     handleSaveComposerArtifact,
     handleUpdateArtifact,
-    handleUpdateTags,
+    handleUpdateTagLayers,
+    handleBatchUpdateAutoTags,
     handleUpdateRating,
     handleUpdateDescription,
     handleRenameArtifact,
@@ -277,6 +281,7 @@ function MainApp() {
           onToggleTheme={toggleTheme}
           onOpenSettings={() => setIsSettingsOpen(true)}
           allTags={allKnownTags}
+          autoTags={allKnownAutoTags}
         />
 
         <GallerySortBar
@@ -295,6 +300,7 @@ function MainApp() {
           onToggleHighScore={() => setFilterHighScore((prev) => !prev)}
           highScoreCount={highScoreCount}
           onResetFilters={handleResetFilters}
+          onOpenAutoTagBatch={() => setIsAutoTagBatchOpen(true)}
         />
 
         <main className="flex-1 min-h-0 overflow-y-auto p-6 md:p-8 overscroll-contain">
@@ -303,6 +309,7 @@ function MainApp() {
               album={activeAlbumMeta}
               allArtifacts={artifacts}
               allTags={allKnownTags}
+              autoTags={allKnownAutoTags}
               inspectingFilename={inspectingFilename}
               onBackToAlbums={navigateToAlbums}
               onSaveAlbum={handleSaveAlbum}
@@ -463,7 +470,7 @@ function MainApp() {
           }
           onOpenStage={(art) => navigateToStage(art.meta.filename, activeAlbumId ?? undefined)}
           onOpenStudio={(art) => navigateToStudio(art.meta.filename, activeAlbumId ?? undefined)}
-          onUpdateTags={handleUpdateTags}
+          onUpdateTagLayers={handleUpdateTagLayers}
           onUpdateRating={handleUpdateRating}
           onUpdateDescription={handleUpdateDescription}
           onRename={onRename}
@@ -474,6 +481,14 @@ function MainApp() {
           onNext={handleNextInspector}
           hasPrev={hasPrevInspector}
           hasNext={hasNextInspector}
+        />
+      )}
+
+      {isAutoTagBatchOpen && (
+        <AutoTagBatchModal
+          artifacts={artifacts}
+          onClose={() => setIsAutoTagBatchOpen(false)}
+          onApply={handleBatchUpdateAutoTags}
         />
       )}
 
@@ -492,6 +507,7 @@ function MainApp() {
         <AlbumComposerModal
           artifacts={artifacts}
           allTags={allKnownTags}
+          autoTags={allKnownAutoTags}
           onClose={() => setIsAlbumComposerOpen(false)}
           onSave={handleCreateAlbum}
         />

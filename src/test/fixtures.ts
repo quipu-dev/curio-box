@@ -2,6 +2,7 @@ import type {
   AlbumMeta,
   Artifact,
   ArtifactBundleMeta,
+  AutoTagState,
   ManualAlbumMeta,
   SmartAlbumMeta,
 } from '@/types';
@@ -13,6 +14,7 @@ export interface ArtifactOverrides {
   filename?: string;
   name?: string;
   tags?: string[];
+  autoTags?: AutoTagState;
   rating?: number;
   currentRevision?: number;
   createdAt?: string;
@@ -28,11 +30,12 @@ export function makeArtifact(overrides: ArtifactOverrides = {}): Artifact {
   const filename = overrides.filename ?? `artifact-${artifactSequence}.html`;
   const createdAt = overrides.createdAt ?? '2025-02-01T00:00:00.000Z';
   const meta: ArtifactBundleMeta = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     id,
     filename,
     name: overrides.name ?? filename.replace(/\.html$/, ''),
     tags: overrides.tags ?? ['形态:原生html', '状态:新建'],
+    ...(overrides.autoTags ? { autoTags: overrides.autoTags } : {}),
     currentRevision: overrides.currentRevision ?? 1,
     createdAt,
     updatedAt: overrides.updatedAt ?? createdAt,
@@ -85,5 +88,6 @@ export function makeSmartAlbum(
     type: 'smart',
     query: overrides.query ?? '',
     sortBy: overrides.sortBy,
+    includeAutoTags: overrides.includeAutoTags,
   };
 }

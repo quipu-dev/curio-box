@@ -1,5 +1,6 @@
 import { type DefaultCreationMode, useSettings } from '@/context/SettingsContext';
 import { useToast } from '@/context/ToastContext';
+import { RULE_SET_VERSION } from '@/core/engine/stack-rules';
 import type { StorageDriverType, UpdateWorkspaceInput, WorkspaceMeta } from '@/types';
 import {
   Archive,
@@ -292,7 +293,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               {(directoryName || pendingDirectoryName) && (
-                <div className="flex items-center justify-between text-[11px] pt-1 border-t border-border/60">
+                <div className="flex items-center justify-between text-[11px] pt-1 border-t border-border">
                   <span className="text-muted">存储位置:</span>
                   <span className="font-mono font-bold text-main px-1.5 py-0.5 rounded bg-surface-subtle border border-border max-w-[280px] truncate">
                     {directoryName || pendingDirectoryName}
@@ -302,7 +303,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {/* 全量工作区备份归档导出 */}
               {onExportWorkspace && (
-                <div className="pt-2 border-t border-border/60 flex items-center justify-between">
+                <div className="pt-2 border-t border-border flex items-center justify-between">
                   <span className="text-[11px] text-muted">全量数据备份:</span>
                   <button
                     type="button"
@@ -404,6 +405,67 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }`}
               />
             </button>
+          </div>
+          {/* 设置项 4：自动技术栈标签 */}
+          <div className="flex flex-col gap-3 p-4 bg-background border border-border rounded-lg">
+            <div className="flex flex-col">
+              <span className="font-sans font-bold text-xs text-main flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-status-info" />
+                <span>自动技术栈标签</span>
+              </span>
+              <span className="text-[11px] font-sans text-muted mt-1 leading-relaxed">
+                静态解析单文件 HTML，识别 three.js / Tone.js / KaTeX 等库与原生渲染能力。
+                自动标签独立于手动标签，可单独清除。规则 v{RULE_SET_VERSION}。
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between gap-4 pt-1">
+              <div className="flex flex-col pr-4">
+                <span className="font-sans text-xs text-main">导入时自动推荐</span>
+                <span className="text-[11px] font-sans text-muted mt-0.5">
+                  在工件编辑器中展示建议，默认勾选高/中置信度项。
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.autoTagOnImport}
+                onClick={() => updateSettings({ autoTagOnImport: !settings.autoTagOnImport })}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                  settings.autoTagOnImport ? 'bg-status-info' : 'bg-zinc-300 dark:bg-zinc-700'
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
+                    settings.autoTagOnImport ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-4 pt-1 border-t border-border">
+              <div className="flex flex-col pr-4">
+                <span className="font-sans text-xs text-main">主搜索纳入自动标签</span>
+                <span className="text-[11px] font-sans text-muted mt-0.5">
+                  关闭后普通查询只看手动标签；仍可用 auto: 限定符搜索自动标签。
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.autoTagsInSearch}
+                onClick={() => updateSettings({ autoTagsInSearch: !settings.autoTagsInSearch })}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                  settings.autoTagsInSearch ? 'bg-status-info' : 'bg-zinc-300 dark:bg-zinc-700'
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
+                    settings.autoTagsInSearch ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
           </div>
         </div>
 

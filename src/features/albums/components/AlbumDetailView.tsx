@@ -24,6 +24,7 @@ interface AlbumDetailViewProps {
   album: AlbumMeta;
   allArtifacts: Artifact[];
   allTags?: string[];
+  autoTags?: string[];
   inspectingFilename?: string | null;
   onBackToAlbums: () => void;
   onSaveAlbum: (updated: AlbumMeta) => Promise<void>;
@@ -37,6 +38,7 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
   album,
   allArtifacts,
   allTags = [],
+  autoTags = [],
   inspectingFilename = null,
   onBackToAlbums,
   onSaveAlbum,
@@ -293,6 +295,7 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
           <AlbumMetaEditor
             album={album}
             allTags={allTags}
+            autoTags={autoTags}
             isEditing={isEditingMeta}
             onStartEdit={() => setIsEditingMeta(true)}
             onCancelEdit={() => setIsEditingMeta(false)}

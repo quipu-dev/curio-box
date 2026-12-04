@@ -1,5 +1,5 @@
 import type { CardSize, SortOption } from '@/features/gallery/hooks/useArtifactSortAndGroup';
-import { Camera, Star, Tag } from 'lucide-react';
+import { Camera, Sparkles, Star, Tag } from 'lucide-react';
 import type React from 'react';
 
 interface GallerySortBarProps {
@@ -18,6 +18,7 @@ interface GallerySortBarProps {
   onToggleHighScore: () => void;
   highScoreCount: number;
   onResetFilters: () => void;
+  onOpenAutoTagBatch: () => void;
 }
 
 export const GallerySortBar: React.FC<GallerySortBarProps> = ({
@@ -36,6 +37,7 @@ export const GallerySortBar: React.FC<GallerySortBarProps> = ({
   onToggleHighScore,
   highScoreCount,
   onResetFilters,
+  onOpenAutoTagBatch,
 }) => {
   const isAllActive = !filterNeedsPoster && !filterUnclassified && !filterHighScore;
 
@@ -95,6 +97,16 @@ export const GallerySortBar: React.FC<GallerySortBarProps> = ({
               {needsPosterCount}
             </span>
           )}
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenAutoTagBatch}
+          className="px-2.5 py-1 rounded-md border border-dashed border-border bg-surface-subtle hover:bg-surface-elevated text-muted hover:text-main text-xs font-medium flex items-center gap-1.5 transition-all"
+          title="扫描全部工件，预览并写入自动技术栈标签"
+        >
+          <Sparkles className="w-3 h-3 text-status-info" />
+          <span>自动识别</span>
         </button>
 
         <button

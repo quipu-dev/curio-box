@@ -6,6 +6,10 @@ export type DefaultCreationMode = 'clipboard' | 'scratch';
 export interface UserSettings {
   enableGrouping: boolean;
   defaultCreationMode: DefaultCreationMode;
+  /** 导入工件时自动识别技术栈并给出建议 */
+  autoTagOnImport: boolean;
+  /** 画廊主搜索是否默认纳入自动标签（auto:/manual: 限定符始终可用） */
+  autoTagsInSearch: boolean;
 }
 
 interface SettingsContextValue {
@@ -19,6 +23,8 @@ const STORAGE_KEY = 'curio_user_settings_v1';
 const DEFAULT_SETTINGS: UserSettings = {
   enableGrouping: false,
   defaultCreationMode: 'clipboard',
+  autoTagOnImport: true,
+  autoTagsInSearch: true,
 };
 
 function getSavedSettings(): UserSettings {
@@ -30,6 +36,10 @@ function getSavedSettings(): UserSettings {
       return {
         enableGrouping: typeof parsed.enableGrouping === 'boolean' ? parsed.enableGrouping : false,
         defaultCreationMode: parsed.defaultCreationMode === 'scratch' ? 'scratch' : 'clipboard',
+        autoTagOnImport:
+          typeof parsed.autoTagOnImport === 'boolean' ? parsed.autoTagOnImport : true,
+        autoTagsInSearch:
+          typeof parsed.autoTagsInSearch === 'boolean' ? parsed.autoTagsInSearch : true,
       };
     }
   } catch {
